@@ -212,6 +212,7 @@ def candidate_to_dict(p: PlaceCandidate) -> dict[str, Any]:
         "rating_count": p.rating_count,
         "distance_m": round(p.distance_m),
         "score": round(p.score, 4),
+        "allergy_warning": p.allergy_warning,
         "matched_dishes": [
             {
                 "dish_id": d.dish_id,

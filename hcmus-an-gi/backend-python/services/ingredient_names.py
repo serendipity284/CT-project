@@ -1,7 +1,7 @@
 """Shared Vietnamese ingredient vocabulary for menus, inference and search."""
 import json
 import unicodedata
-
+import re
 
 # Prefer labels already used in dishes. Only group names for the same food.
 _GROUPS = {
@@ -79,3 +79,167 @@ if __name__ == "__main__":
 
     with mysql.connector.connect(**MYSQL) as conn:
         print(f"Updated dishes: {normalize_existing_dishes(conn)}")
+
+
+INGREDIENT_SYNONYMS: dict[str, str] = {
+    # Nhóm thịt heo & chế phẩm
+    "heo": "thịt heo",
+    "thit heo": "thịt heo",
+    "thịt lợn": "thịt heo",
+    "thit lon": "thịt heo",
+    "lợn": "thịt heo",
+    "sườn": "thịt heo",
+    "suon": "thịt heo",
+    "sườn nướng": "thịt heo",
+    "sườn cốt lết": "thịt heo",
+    "bì": "thịt heo",
+    "bi": "thịt heo",
+    "bì heo": "thịt heo",
+    "chả": "thịt heo",
+    "cha": "thịt heo",
+    "chả lụa": "thịt heo",
+    "giò lụa": "thịt heo",
+    "thịt nguội": "thịt heo",
+    "thit nguoi": "thịt heo",
+    "xúc xích": "thịt heo",
+    "xuc xich": "thịt heo",
+    "lạp xưởng": "thịt heo",
+    "lap xuong": "thịt heo",
+    "ba rọi": "thịt heo",
+    "ba chỉ": "thịt heo",
+    "thịt bằm": "thịt heo",
+    "thịt xay": "thịt heo",
+    "nem nướng": "thịt heo",
+    "nem chua": "thịt heo",
+    "xá xíu": "thịt heo",
+    "heo quay": "thịt heo",
+    # Nhóm đậu phộng
+    "lạc": "đậu phộng",
+    "lac": "đậu phộng",
+    "dau phong": "đậu phộng",
+    "đậu phộng": "đậu phộng",
+    "bơ đậu phộng": "đậu phộng",
+    # Nhóm hải sản / tôm / cua
+    "tép": "tôm",
+    "tep": "tôm",
+    "tôm": "tôm",
+    "tom": "tôm",
+    "tôm khô": "tôm",
+    "mắm tôm": "tôm",
+    "mắm ruốc": "tôm",
+    "cua": "cua",
+    "ghẹ": "cua",
+    "riêu cua": "cua",
+    "hải sản": "hải sản",
+    "hai san": "hải sản",
+    "mực": "mực",
+    "muc": "mực",
+    "bạch tuộc": "mực",
+    "nghêu": "nghêu",
+    "sò": "nghêu",
+    "ốc": "ốc",
+    # Nhóm trứng / sữa / đậu nành / mè
+    "trứng": "trứng",
+    "trung": "trứng",
+    "trứng ốp la": "trứng",
+    "trứng cút": "trứng",
+    "trứng vịt lộn": "trứng",
+    "sữa": "sữa",
+    "sua": "sữa",
+    "sữa đặc": "sữa",
+    "phô mai": "sữa",
+    "pho mai": "sữa",
+    "bơ": "sữa",
+    "đậu nành": "đậu nành",
+    "dau nanh": "đậu nành",
+    "đậu hũ": "đậu nành",
+    "tàu hũ": "đậu nành",
+    "nước tương": "đậu nành",
+    "mè": "mè",
+    "vừng": "mè",
+    # Nhóm bò / gà / cá
+    "bò": "thịt bò",
+    "thit bo": "thịt bò",
+    "thịt bò": "thịt bò",
+    "bò viên": "thịt bò",
+    "gầu": "thịt bò",
+    "nạm": "thịt bò",
+    "gân": "thịt bò",
+    "gà": "thịt gà",
+    "thit ga": "thịt gà",
+    "thịt gà": "thịt gà",
+    "cá": "cá",
+    "chả cá": "cá",
+    "nước mắm": "cá",
+}
+
+# Danh sách vi lượng / phụ gia công nghiệp không thể kiểm chứng qua thực đơn quán bình dân
+UNVERIFIABLE_MICRO_ALLERGENS: set[str] = {
+    "msg",
+    "bột ngọt",
+    "bot ngot",
+    "mì chính",
+    "mi chinh",
+    "glucose",
+    "fructose",
+    "sucrose",
+    "lactose",
+    "gluten",
+    "lipid",
+    "protein",
+    "carbohydrate",
+    "natri",
+    "sodium",
+    "cholesterol",
+    "histamine",
+    "sulfite",
+    "chất bảo quản",
+    "phẩm màu",
+}
+
+
+def strip_accents(text: str) -> str:
+    text = text.replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", text)
+    return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+
+
+def canonical_ingredient(raw: str) -> str:
+    """Chuẩn hóa tên nguyên liệu về nhóm gốc (VD: 'sườn nướng' -> 'thịt heo')."""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"\s+", " ", raw.strip().lower())
+    if cleaned in INGREDIENT_SYNONYMS:
+        return INGREDIENT_SYNONYMS[cleaned]
+    no_accent = strip_accents(cleaned)
+    if no_accent in INGREDIENT_SYNONYMS:
+        return INGREDIENT_SYNONYMS[no_accent]
+    # Kiểm tra khớp cụm từ bên trong (VD: "cơm sườn bì chả" -> chứa "sườn", "bì", "chả")
+    for k, v in INGREDIENT_SYNONYMS.items():
+        if len(k) >= 3 and re.search(rf"\b{re.escape(k)}\b", cleaned):
+            return v
+    return cleaned
+
+
+def canonical_allergen_list(items: list[str] | None) -> list[str]:
+    if not items:
+        return []
+    seen: list[str] = []
+    for item in items:
+        c = canonical_ingredient(item)
+        if c and c not in seen:
+            seen.append(c)
+    return seen
+
+
+def find_unverifiable_allergens(items: list[str] | None) -> list[str]:
+    """Trả về danh sách các chất vi lượng/phụ gia nằm trong Guardrail."""
+    if not items:
+        return []
+    blocked: list[str] = []
+    for item in items:
+        low = item.strip().lower()
+        no_acc = strip_accents(low)
+        if low in UNVERIFIABLE_MICRO_ALLERGENS or no_acc in UNVERIFIABLE_MICRO_ALLERGENS:
+            blocked.append(item.strip())
+    return blocked

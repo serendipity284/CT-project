@@ -1,4 +1,5 @@
 import os
+import re 
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -135,3 +136,24 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
             continue
 
     raise ValueError(f"Tất cả các model Gemini đều thất bại: {last_err}")
+
+_ALLERGY_PATTERNS = [
+    r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
+    r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+    r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
+    r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
+]
+
+def _extract_allergies_fallback(text: str) -> list[str]:
+    low = text.lower()
+    found: list[str] = []
+    for pat in _ALLERGY_PATTERNS:
+        for m in re.finditer(pat, low):
+            chunk = m.group(1).strip()
+            # Tách theo "và", "với", ",", "/"
+            parts = re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", chunk)
+            for p in parts:
+                p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", p).strip()
+                if 1 <= len(p) <= 30 and p not in found:
+                    found.append(p)
+    return found
