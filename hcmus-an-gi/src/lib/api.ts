@@ -348,3 +348,33 @@ export async function searchHeanaPlaces(params: {
     body: JSON.stringify(params),
   });
 }
+
+export type MeUser = { id: string; email: string; name: string; avatar_url: string | null };
+
+export const fetchMe = () => req<MeUser>("/users/me");
+
+/** Backend trả đường dẫn tương đối (/uploads/...) nên cần ghép với BASE. */
+export function avatarSrc(url?: string | null): string | null {
+    if (!url) return null;
+    return /^https?:/i.test(url) ? url : `${BASE}${url}`;
+}
+
+export async function uploadAvatar(file: File) {
+    const token = localStorage.getItem("hcmus_api_token");
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${BASE}/users/me/avatar`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+    });
+    if (!res.ok) {
+        let msg = res.statusText;
+        try { const j = await res.json(); msg = j.detail ?? msg; } catch { /* */ }
+        throw new Error(typeof msg === "string" ? msg : "Không tải được ảnh");
+    }
+    return res.json() as Promise<{ ok: boolean; user: MeUser }>;
+}
+
+export const resetAvatarApi = () =>
+    req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });

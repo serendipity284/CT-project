@@ -14,6 +14,9 @@ import type { Place } from "./lib/places-data";
 import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
 import { useUserLocation } from "./lib/useUserLocation";
+import { ProfilePage } from "./components/ProfilePage";
+import { avatarSrc, fetchMe } from "./lib/api";
+import { Loader2 } from "lucide-react";
 
 import {
   apiEnabled, 
@@ -251,6 +254,15 @@ export default function App() {
   
   const [apiError, setApiError] = useState("");
   const [user, setUser] = useState<User | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+
+ useEffect(() => { if (!user || !useApi) { setAvatarUrl(null); return; }
+        let cancelled = false;
+        fetchMe()
+            .then((me) => { if (!cancelled) setAvatarUrl(avatarSrc(me.avatar_url)); })
+            .catch(() => { });
+        return () => { cancelled = true; };
+    }, [user?.id, useApi]);
   const [places, setPlaces] = useState<Place[]>(() => initialPlaces());
   const [reviews, setReviews] = useState<Review[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
@@ -283,7 +295,7 @@ export default function App() {
   const [stars, setStars] = useState(5);
   const [page, setPage] = useState<"home" | "login">("home");
   // "chat" = giao diện chat mới (mặc định); "classic" = giao diện danh sách + bản đồ cũ
-  const [screen, setScreen] = useState<"chat" | "classic" | "place">("chat");
+  const [screen, setScreen] = useState<"chat" | "place" | "classic" | "profile">("chat");
   const [placeMode, setPlaceMode] = useState<PlaceMode>("detail");
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [routeMeta, setRouteMeta] = useState<{ distanceM: number; durationSec: number } | null>(
@@ -1215,7 +1227,19 @@ setPlaces(detailedPlaces);
         }}
       />
     );
-  }
+    }
+    if (screen === "profile" && user) {
+        return (
+            <ProfilePage
+                name={user.name}
+                email={user.email}
+                avatarUrl={avatarUrl}
+                canEdit={useApi}
+                onBack={() => setScreen("chat")}
+                onAvatarChange={setAvatarUrl}
+            />
+        );
+    }
 
   if (screen === "chat" || (screen === "place" && active)) {
     return (
@@ -1225,6 +1249,8 @@ setPlaces(detailedPlaces);
           <ChatHome
             onNewChat={startNewChat}
             userName={user?.name ?? null}
+            userAvatar={avatarUrl}
+            onProfile={() => setScreen("profile")}
             turns={turns}
             results={ranked}
             ratings={ratings}
@@ -2123,7 +2149,9 @@ function LoginPage({
           />
           {error && <p className="error">{error}</p>}
           <button className="btn-primary" type="submit" disabled={busy}>
-            {busy ? "Đang xử lý…" : mode === "up" ? "Tạo tài khoản" : "Đăng nhập"}
+                      {busy ? (
+                          <span className="btn-loading"><Loader2 size={18} className="spin" /> Loading…</span>
+                      ) : mode === "up" ? "Tạo tài khoản" : "Đăng nhập"}
           </button>
           <button type="button" className="chip" onClick={() => setMode(mode === "up" ? "in" : "up")}>
             {mode === "up" ? "Đã có tài khoản? Đăng nhập" : "Chưa có? Đăng ký"}
