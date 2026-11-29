@@ -63,6 +63,12 @@ def merge_context(previous: dict, extracted) -> dict:
     for food_key in ("food_name", "place_name", "preference"):
         if data.get(food_key) is not None:
             result[food_key] = data[food_key]
+    # --- Dị ứng / Kiêng kỵ (cộng dồn qua các lượt chat) ---
+    merged_allergies = list(result.get("allergies") or [])
+    for a in data.get("allergies") or []:
+        if a and a not in merged_allergies:
+            merged_allergies.append(a)
+    result["allergies"] = merged_allergies
 
     # --- Keywords: giữ cũ nếu lượt mới không có ---
     if data.get("keywords"):

@@ -56,6 +56,10 @@ from input_understanding.food import slugify_food, extract_search_keywords, fall
 import firebase_admin
 from firebase_admin import credentials, auth as fb_auth
 
+from services.ingredient_names import (
+    canonical_allergen_list,
+    find_unverifiable_allergens,
+)
 _sa = (os.getenv("FIREBASE_SERVICE_ACCOUNT") or "").strip().strip('"').strip("'")
 if not firebase_admin._apps:
     if not _sa:
@@ -892,6 +896,7 @@ class ChatBody(BaseModel):
     preference: Optional[str] = None
     cuisine: Optional[str] = None
     keywords: list[str] = Field(default_factory=list)
+    allergies: list[str] = Field(default_factory=list)  # <-- THÊM DÒNG NÀY
     # Emotion context
     emotion: Optional[dict] = None
     emotion_turn: Optional[int] = None
@@ -985,6 +990,7 @@ def chat(body: ChatBody):
         "emotion": body.emotion,
         "emotion_turn": body.emotion_turn,
         "turn_count": body.turn_count or 0,
+        "allergies": list(body.allergies)
     }
 
     normalized_message = normalize_text(body.message)
@@ -996,6 +1002,20 @@ def chat(body: ChatBody):
         intent = merge_context(previous, extracted.model_copy(update=unlimited))
 
     except Exception as e:
+        # Fallback nhận diện dị ứng (khi Gemini offline)
+        merged_all = list(intent.get("allergies") or [])
+        for pat in (
+            r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
+            r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+            r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
+            r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
+        ):
+            for m in re.finditer(pat, body.message.lower()):
+                for part in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", m.group(1)):
+                    clean_p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", part).strip()
+                    if 1 <= len(clean_p) <= 30 and clean_p not in merged_all:
+                        merged_all.append(clean_p)
+        intent["allergies"] = merged_all
         print(
             f"[INPUT UNDERSTANDING ERROR] "
             f"{type(e).__name__}: {e}"
@@ -1059,6 +1079,37 @@ def chat(body: ChatBody):
 
         merge_limits(intent, {"budget": money, "radius_m": radius, **unlimited})
 
+    # --- Guardrail kiểm tra chất vi lượng / phụ gia không thể xác minh ---
+    raw_allergies = intent.get("allergies") or []
+    unverifiable = find_unverifiable_allergens(raw_allergies)
+    if unverifiable:
+        bad_list = ", ".join(unverifiable)
+        return {
+            "ready": False,
+            "blocked_by_guardrail": True,
+            "campus": intent.get("campus"),
+            "budget": intent.get("budget"),
+            "budget_unlimited": intent.get("budget_unlimited", False),
+            "budget_is_default": intent.get("budget_is_default", False),
+            "radius_m": intent.get("radius_m"),
+            "radius_unlimited": intent.get("radius_unlimited", False),
+            "radius_is_default": intent.get("radius_is_default", False),
+            "food_name": intent.get("food_name"),
+            "place_name": intent.get("place_name"),
+            "preference": intent.get("preference"),
+            "allergies": raw_allergies,
+            "reply": (
+                f"Vì lý do an toàn sức khỏe, HEANA không thể lọc chính xác các chất vi lượng/phụ gia như "
+                f"**{bad_list}** do thực đơn quán ăn bình dân không công bố thành phần hóa học chi tiết. "
+                f"Bạn vui lòng hỏi trực tiếp chủ quán trước khi gọi món nhé!"
+            ),
+            "emotion": intent.get("emotion"),
+            "emotion_turn": intent.get("emotion_turn"),
+            "turn_count": intent.get("turn_count"),
+        }
+
+    normalized_allergies = canonical_allergen_list(raw_allergies)
+    
     # --- Xác định reply ---
     detected_intent = intent.get("intent", "search_food")
     food_display = intent.get("food_name") or ""
@@ -1112,6 +1163,8 @@ def chat(body: ChatBody):
             details.append(f"{radius_label} {intent['radius_m']} m")
         reply = "Mình đã ghi nhận " + ", ".join(details) + "."
         ready = True
+        if normalized_allergies:
+            details.append(f"tránh dị ứng {', '.join(normalized_allergies)}")
 
     return {
         "ready": ready,
@@ -1130,6 +1183,8 @@ def chat(body: ChatBody):
         "emotion": intent.get("emotion"),
         "emotion_turn": intent.get("emotion_turn"),
         "turn_count": intent.get("turn_count"),
+        "allergies": normalized_allergies,
+        "blocked_by_guardrail": False,
     }
 
 class ContributeIn(BaseModel):

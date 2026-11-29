@@ -39,7 +39,7 @@ from services.alley_routing import (
     build_alley_route,
     load_graph_from_rows,
 )
-
+from services.ingredient_names import canonical_allergen_list
 router = APIRouter(tags=["HEANA"])
 
 # ------------------------------------------------------------
@@ -259,14 +259,13 @@ def search_places(
     Full search pipeline:
     Hard Filter (Allergy + Hours + Dish) → Soft Ranking → Top 15
     """
-    # Preference
     if user_id:
         pref = fetch_user_preference(user_id)
-        # Merge allergies từ request (nếu user muốn override tạm)
-        if body.allergies:
-            pref.allergies = list(set(pref.allergies + body.allergies))
+        pref.allergies = canonical_allergen_list(
+            list(pref.allergies) + list(body.allergies or [])
+        )
     else:
-        pref = UserPreference(allergies=body.allergies)
+        pref = UserPreference(allergies=canonical_allergen_list(body.allergies or []))
 
     place_rows = fetch_places(body.campus)
     place_ids = [p["id"] for p in place_rows]
