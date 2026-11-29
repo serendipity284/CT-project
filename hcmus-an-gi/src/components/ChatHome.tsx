@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList } from "lucide-react";
 import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
-
+import { UserAvatar } from "./UserAvatar";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
@@ -28,6 +28,8 @@ type Props = {
     onSuggest: () => void;
     /** "Random lại": bốc lô 15 quán khác, giữ nguyên khảo sát vừa làm */
     onReroll: () => void;
+    userAvatar?: string | null;
+    onProfile: () => void;
 };
 
 /** Logo bot: nắp cloche + muỗng + nĩa (giống mockup). */
@@ -72,9 +74,27 @@ function Star() {
 }
 
 export function ChatHome({
-    userName, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
+    userName, userAvatar, onProfile, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
 }: Props) {
-  const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [accOpen, setAccOpen] = useState(false);
+    const accRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!accOpen) return;
+        const onDown = (e: MouseEvent) => {
+            if (!accRef.current?.contains(e.target as Node)) setAccOpen(false);
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setAccOpen(false);
+        };
+        document.addEventListener("mousedown", onDown);
+        document.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onDown);
+            document.removeEventListener("keydown", onKey);
+        };
+    }, [accOpen]);
   // popup bên phải danh sách: quán đang chọn + vị trí dọc (px, tính từ đầu khung danh sách)
   const [pop, setPop] = useState<{ id: number; top: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -105,18 +125,48 @@ export function ChatHome({
     <div className="hx-app">
       <header className="hx-header">
         <h1 className="hx-logo">HCMUS ĂN GÌ</h1>
-        <div className="hx-auth">
-          {userName ? (
-            <>
-              <span className="hx-user">{userName}</span>
-              <button type="button" className="hx-auth-btn" onClick={onLogout}>ĐĂNG XUẤT</button>
-            </>
-          ) : (
-            <button type="button" className="hx-auth-btn" onClick={onLogin}>
-              ĐĂNG KÝ / ĐĂNG NHẬP
-            </button>
-          )}
-        </div>
+              <div className="hx-auth">
+                  {userName ? (
+                      <div className="hx-account" ref={accRef}>
+                          <button
+                              type="button"
+                              className="hx-account-btn"
+                              aria-haspopup="menu"
+                              aria-expanded={accOpen}
+                              onClick={() => setAccOpen((v) => !v)}
+                          >
+                              <span className="hx-user">{userName}</span>
+                              <UserAvatar name={userName} url={userAvatar} size={44} />
+                          </button>
+                          {accOpen && (
+                              <ul className="hx-dropdown" role="menu">
+                                  <li role="none">
+                                      <button type="button" role="menuitem"
+                                          onClick={() => { setAccOpen(false); onProfile(); }}>
+                                          Trang cá nhân
+                                      </button>
+                                  </li>
+                                  <li role="none">
+                                      <button type="button" role="menuitem"
+                                          onClick={() => { setAccOpen(false); onNavigate("me"); }}>
+                                          Của tôi
+                                      </button>
+                                  </li>
+                                  <li role="none">
+                                      <button type="button" role="menuitem" className="danger"
+                                          onClick={() => { setAccOpen(false); onLogout(); }}>
+                                          Đăng xuất
+                                      </button>
+                                  </li>
+                              </ul>
+                          )}
+                      </div>
+                  ) : (
+                      <button type="button" className="hx-auth-btn" onClick={onLogin}>
+                          ĐĂNG KÝ / ĐĂNG NHẬP
+                      </button>
+                  )}
+              </div>
       </header>
 
       <div className="hx-body">
@@ -130,15 +180,16 @@ export function ChatHome({
           >
             {open ? <X size={30} /> : <Menu size={30} />}
           </button>
-          {open && (
-            <ul className="hx-menu">
-              <li><button type="button" onClick={() => go("chat")}><MessageCircle size={18} /> Trò chuyện</button></li>
-              <li><button type="button" onClick={() => go("list")}><Search size={18} /> Quán &amp; bản đồ</button></li>
-              <li><button type="button" onClick={() => go("contribute")}><PlusCircle size={18} /> Đóng góp</button></li>
-              <li><button type="button" onClick={() => go("me")}><UserIcon size={18} /> Của tôi</button></li>
-              <li><button type="button" onClick={() => { setOpen(false); onSurvey(); }}><ClipboardList size={18} /> Khảo sát</button></li>
-            </ul>
-          )}
+              {open && (
+                <ul className="hx-menu">
+                    <li><button type="button" onClick={() => go("chat")}><MessageCircle size={18} /> Trò chuyện</button></li>
+                    <li><button type="button" onClick={() => go("list")}><Search size={18} /> Quán &amp; bản đồ</button></li>
+                    <li><button type="button" onClick={() => go("contribute")}><PlusCircle size={18} /> Đóng góp</button></li>
+                    {!userName && (
+                       <li><button type="button" onClick={() => go("me")}><UserIcon size={18} /> Của tôi</button></li>)}
+                       <li><button type="button" onClick={() => { setOpen(false); onSurvey(); }}><ClipboardList size={18} /> Khảo sát</button></li>
+               </ul>
+             )}
         </nav>
 
         <main className="hx-main">
