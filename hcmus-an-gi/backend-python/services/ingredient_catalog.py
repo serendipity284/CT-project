@@ -4,6 +4,7 @@ import logging
 import os
 
 import mysql.connector
+from services.ingredient_quota import generate_content
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
@@ -35,7 +36,8 @@ def suggest_matches(unknown, known):
     )
     with genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                       http_options=types.HttpOptions(timeout=20000)) as client:
-        response = client.models.generate_content(
+        response = generate_content(
+            client,
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), contents=prompt,
             config=types.GenerateContentConfig(response_mime_type="application/json",
                                                response_schema=Matches, temperature=0),
@@ -77,7 +79,7 @@ def load_catalog(cur):
 
 def resolve_names(values, *, learn=True):
     """Return canonical lookup for normalized inputs, retaining unresolved names for retry."""
-    from app import MYSQL
+    from db_config import MYSQL
 
     names = canonical_ingredients(values)
     if not names:

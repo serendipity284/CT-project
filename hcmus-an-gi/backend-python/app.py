@@ -19,6 +19,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from typing import Any, Optional
 from pathlib import Path
+from threading import Event, Thread
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -33,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from menu_scan import scan_menu_images
-from services.ingredient_analyzer import analyze_dishes_background
+from services.ingredient_analyzer import analyze_dishes_background, poll_missing_ingredients
 from starlette.concurrency import run_in_threadpool
 from rate_limit import (
     check_contribute_allowed,
@@ -130,6 +131,22 @@ def ensure_avatar_column():
     finally:
         cur.close()
         conn.close()
+
+
+@app.on_event("startup")
+def start_ingredient_scan():
+    stop = Event()
+    worker = Thread(target=poll_missing_ingredients, args=(stop,), daemon=True,
+                    name="ingredient-scan")
+    app.state.ingredient_scan_stop = stop
+    app.state.ingredient_scan_worker = worker
+    worker.start()
+
+
+@app.on_event("shutdown")
+def stop_ingredient_scan():
+    app.state.ingredient_scan_stop.set()
+    app.state.ingredient_scan_worker.join()
 
 
 def _public_user(row: dict) -> dict:
