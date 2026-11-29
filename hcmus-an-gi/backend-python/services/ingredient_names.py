@@ -75,7 +75,7 @@ def normalize_existing_dishes(conn) -> int:
 
 if __name__ == "__main__":
     import mysql.connector
-    from app import MYSQL
+    from db_config import MYSQL
 
     with mysql.connector.connect(**MYSQL) as conn:
         print(f"Updated dishes: {normalize_existing_dishes(conn)}")
