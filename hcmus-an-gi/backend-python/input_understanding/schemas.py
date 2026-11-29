@@ -54,3 +54,7 @@ class ExtractedIntent(BaseModel):
     # Cảm xúc
     emotion: Optional[EmotionInfo] = None
     emotion_turn: Optional[int] = None
+
+    allergies: list[str] = Field(default_factory=list)
+
+    allergy_warning: Optional[str] = None

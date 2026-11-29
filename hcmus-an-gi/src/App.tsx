@@ -6,13 +6,14 @@ import {
   RADIUS_PRESETS,
   haversine,
   vnd,
-  walkMinutes,
+  
   type CampusId,
 } from "./lib/campuses";
 import { replyFor, type ChatTurn, type Intent } from "./lib/chat-intent";
 import type { Place } from "./lib/places-data";
 import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
+import { useUserLocation } from "./lib/useUserLocation";
 
 import {
   apiEnabled, 
@@ -79,7 +80,7 @@ import {
   type Review,
   type User,
 } from "./lib/storage";
-import { CampusMap } from "./components/CampusMap";
+
 import { ChatHome, type NavTarget } from "./components/ChatHome";
 import { PlacePage, type PlaceMode } from "./components/PlacePage";
 
@@ -93,6 +94,8 @@ import {
   updateProfile,
 } from "firebase/auth";
 import { loginWithFirebaseToken } from "./lib/api";
+
+import { onAuthStateChanged } from "firebase/auth";
 
 type SavedPlace = Place & { dishes: ApiDish[]; menu_meta?: ApiMenuMeta | null };
 type MenuFile = { file: File; url: string };
@@ -108,11 +111,144 @@ function normalizeText(s: string) {
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
 }
+/** Từ điển nhóm nguyên liệu: nhập từ gốc -> tự động chặn các chế phẩm/bộ phận liên quan */
+const ALLERGEN_SYNONYMS: Record<string, string[]> = {
+  "thit heo": [
+    "thit heo", "heo", "lon", "thit lon", "suon", "bi", "cha", "pate", "pa te",
+    "ba roi", "ba chi", "thit bam", "thit xay", "xa xiu", "lap xuong",
+    "xuc xich", "gio", "gio lua", "cha lua", "nem", "thit nguoi", "jambon",
+    "dam bong", "thit nuong", "thit kho", "cot let", "mong gio", "gio heo",
+    "chan gio", "long heo", "tiet canh", "ruoc", "cha bong", "top mo",
+  ],
+  "thit bo": [
+    "thit bo", "bo", "bo vien", "gan bo", "nam bo", "gau bo", "bap bo",
+    "duoi bo", "bo kho", "bo ne", "la lot", "tai bo",
+  ],
+  "thit ga": [
+    "thit ga", "ga", "canh ga", "dui ga", "uc ga", "chan ga", "long ga",
+    "ga xe", "ga ran", "ga nuong",
+  ],
+  "hai san": [
+    "hai san", "tom", "cua", "ghe", "muc", "bach tuoc", "ngheu", "so", "oc",
+    "hau", "ca", "mam tom", "mam ruoc", "nuoc mam", "cha ca", "tom kho", "tep",
+  ],
+  "tom": ["tom", "tom kho", "tep", "mam tom", "mam ruoc", "cha tom"],
+  "cua": ["cua", "gach cua", "cha cua", "rieu cua"],
+  "ca": ["ca", "cha ca", "ca vien", "mam ca", "nuoc mam"],
+  "trung": ["trung", "trung op la", "trung chien", "trung kho", "trung cut", "trung muoi", "trung bac thao", "op la"],
+  "dau phong": ["dau phong", "lac", "bo dau phong", "muoi lac"],
+  "sua": ["sua", "sua dac", "sua tuoi", "pho mai", "cheese", "bo", "kem", "whey"],
+  "hanh": ["hanh", "hanh la", "hanh tay", "hanh phi", "hanh tim"],
+  "toi": ["toi", "toi phi", "toi bam"],
+  "rau mui": ["rau mui", "ngo", "ngo ri", "ngo gai"],
+  "nam": ["nam", "nam huong", "nam rom", "nam kim cham", "nam bao ngu", "nam dong co"],
+  "dau nanh": ["dau nanh", "dau hu", "tau hu", "tuong", "nuoc tuong", "xi dau", "dau phu", "chao"],
+};
+
+/** Mở rộng danh sách dị ứng thô thành toàn bộ từ khóa đồng nghĩa / chế phẩm */
+function expandAllergies(allergies: string[]): string[] {
+  const expanded = new Set<string>();
+  for (const raw of allergies) {
+    const norm = normalizeText(raw);
+    if (!norm) continue;
+    expanded.add(norm);
+
+    // Khớp trực tiếp key hoặc khớp ngược nếu user nhập từ con (VD: nhập "heo" hoặc "lon" -> ra cả nhóm "thit heo")
+    for (const [groupKey, variants] of Object.entries(ALLERGEN_SYNONYMS)) {
+      if (
+        norm === groupKey ||
+        variants.includes(norm) ||
+        (norm.length >= 3 && (groupKey.includes(norm) || variants.some((v) => v === norm)))
+      ) {
+        for (const v of variants) expanded.add(v);
+      }
+    }
+  }
+  return Array.from(expanded);
+}
+
+/** So khớp theo ranh giới từ (tránh "bo" dính nhầm vào "bo vien" hoặc "bi" dính nhầm vào "bi do") */
+function containsKeyword(haystack: string, keyword: string): boolean {
+  if (!keyword) return false;
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s|[,;/()-])${escaped}(?:$|\\s|[,;/()-])`).test(haystack);
+}
+
+function extractChatAllergies(text: string): string[] {
+  const m = text.match(
+    /(?:dị ứng|di ung|không ăn được|khong an duoc|kiêng|kieng|tránh|tranh)\s+([^,.!?]+)/i
+  );
+  if (!m) return [];
+  return m[1]
+    .split(/\s*(?:,|và|va|hoặc|hoac|hay|\+)\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+}
+
+/** 2. Kiểm tra một MÓN cụ thể có chứa thành phần dị ứng hay không */
+function isDishAllergic(
+  dish: { name?: string; ingredients?: string[] },
+  allergies: string[]
+): boolean {
+  const expandedAllergies = expandAllergies(allergies);
+  if (expandedAllergies.length === 0) return false;
+  const hay = normalizeText([dish.name ?? "", ...(dish.ingredients ?? [])].join(" "));
+  return expandedAllergies.some((a) => containsKeyword(hay, a));
+}
+
+/** 3. Lọc phân tầng Quán -> Món: trả về true nếu QUÁN cần bị ẩn hoàn toàn */
+function shouldExcludePlace(place: Place, allergies: string[]): boolean {
+  const expandedAllergies = expandAllergies(allergies);
+  if (expandedAllergies.length === 0) return false;
+
+  // 1. Tên quán hoặc loại món chính trùng từ khóa dị ứng -> Ẩn cả quán
+  const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
+  if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+
+  // 2. Quán có danh sách món chi tiết (kèm ingredients):
+  // Nếu tất cả món đều dính dị ứng (còn 0 món an toàn) -> Ẩn luôn cả quán
+  const dishes = (place as Place & { dishes?: ApiDish[] }).dishes ?? [];
+  if (dishes.length > 0) {
+    const safeDishes = dishes.filter((d) => !isDishAllergic(d, allergies));
+    return safeDishes.length === 0;
+  }
+
+  // 3. Fallback khi quán chưa có bảng dishes nhưng có dish_names
+  const dishNames = place.dish_names ?? [];
+  if (dishNames.length > 0) {
+    const safeNames = dishNames.filter(
+      (name) => !expandedAllergies.some((a) => containsKeyword(normalizeText(name), a))
+    );
+    return safeNames.length === 0;
+  }
+
+  return false;
+}
+
+function hasAllergen(place: Place, allergies: string[]): boolean {
+  if (!allergies || allergies.length === 0) return false;
+  const normAllergies = allergies.map(normalizeText).filter(Boolean);
+  if (normAllergies.length === 0) return false;
+
+  // Gom toàn bộ text liên quan của quán: tên quán, loại món, tên các món trong menu
+  const placeHay = normalizeText(
+    [place.name, place.cuisine, ...(place.dish_names ?? [])].join(" ")
+  );
+
+  // Kiểm tra thêm danh sách nguyên liệu chi tiết của từng món (nếu có)
+  const dishes = (place as Place & { dishes?: { name?: string; ingredients?: string[] }[] }).dishes ?? [];
+  const ingHay = normalizeText(
+    dishes.flatMap((d) => [d.name ?? "", ...(d.ingredients ?? [])]).join(" ")
+  );
+
+  const fullHay = `${placeHay} ${ingHay}`;
+  return normAllergies.some((a) => fullHay.includes(a));
+}
 
 export default function App() {
     const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
   const useApi = apiEnabled();
-  const [mysqlOk, setMysqlOk] = useState<boolean | null>(null);
+  
   const [apiError, setApiError] = useState("");
   const [user, setUser] = useState<User | null>(null);
   const [places, setPlaces] = useState<Place[]>(() => initialPlaces());
@@ -120,18 +256,22 @@ export default function App() {
   const [saved, setSaved] = useState<number[]>([]);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [campus, setCampus] = useState<CampusId>("q5");
+  const userLoc = useUserLocation(campus);
   const [budget, setBudget] = useState<number | null>(null);
   const [radius, setRadius] = useState<number | null>(null);
   const [onlySaved, setOnlySaved] = useState(false);
   const [query, setQuery] = useState("");
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryHistoryFilter, setDirectoryHistoryFilter] = useState(false);
-  const [namedSearch, setNamedSearch] = useState<{ acrossCampuses: boolean } | null>(null);
+  
   const [sortBy, setSortBy] = useState<SortKey>("near");
   const [activeId, setActiveId] = useState<number | null>(null);
   const [tab, setTab] = useState<"list" | "chat" | "me" | "contribute">("list");
   const [intent, setIntent] = useState<Intent>({});
+
   const [chatFilter, setChatFilter] = useState({ food: "", place: "" });
+  const [chatAllergies, setChatAllergies] = useState<string[]>([]);
+
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       role: "bot",
@@ -190,24 +330,28 @@ export default function App() {
     setApiError("");
     try {
       const h = await apiHealth();
-      setMysqlOk(h.mysql);
+    
       const list = await apiFetchPlaces(campus);
-      setPlaces(
-        list.map((p) => ({
-          id: p.id,
-          name: p.name,
-          campus: p.campus as CampusId,
-          lat: p.lat,
-          lng: p.lng,
-          price_min: p.price_min,
-          price_max: p.price_max,
-          cuisine: p.cuisine,
-          address: p.address,
-          hours: p.hours,
-          image_url: (p as { image_url?: string | null }).image_url ?? null,
-          dish_names: p.dish_names ?? [],
-        })),
-      );
+const detailedPlaces = await Promise.all(
+  list.map(async (p) => {
+    let dishes: ApiDish[] = [];
+    try {
+      const info = await fetchPlaceInfo(p.id);
+      dishes = info.dishes ?? [];
+    } catch {
+      dishes = [];
+    }
+    return {
+      ...p,
+      campus: p.campus as CampusId,
+      image_url: (p as { image_url?: string | null }).image_url ?? null,
+      dish_names: p.dish_names ?? [],
+      dishes, // Bắt buộc có mảng dishes kèm ingredients
+    };
+  })
+);
+setPlaces(detailedPlaces);
+      setPlaces(detailedPlaces);
       const revs = await apiFetchReviews();
       setReviews(
         revs.map((r) => ({
@@ -220,39 +364,33 @@ export default function App() {
         })),
       );
     } catch (e) {
-      setMysqlOk(false);
+      
       setApiError(e instanceof Error ? e.message : "Không gọi được API");
     }
   }, [useApi, campus]);
 
   useEffect(() => {
-    if (useApi) {
-      setUser(getApiUser());
-      loadFromApi();
-    } else {
-      setUser(getCurrentUser());
-      setReviews(getReviews());
-      const contribs = getContributions();
-      if (contribs.length) {
-        setPlaces((prev) => {
-          const extra = contribs.map((c) => ({
-            id: c.id,
-            name: c.name,
-            campus: c.campus,
-            lat: c.lat,
-            lng: c.lng,
-            price_min: c.price_min,
-            price_max: c.price_max,
-            cuisine: c.cuisine,
-            address: c.address,
-            hours: c.hours,
-          }));
-          const ids = new Set(extra.map((e) => e.id));
-          return [...extra, ...prev.filter((p) => !ids.has(p.id))];
-        });
-      }
-    }
-  }, [useApi, loadFromApi]);
+  if (!useApi) return;
+
+  async function syncVerification() {
+    const u = fbAuth.currentUser;
+    if (!u) return;
+    await u.reload();                       // lấy trạng thái mới nhất từ Firebase
+    if (!u.emailVerified) return;
+    const stored = getApiUser() as { email_verified?: boolean } | null;
+    if (stored?.email_verified) return;     // đã đồng bộ rồi, khỏi gọi lại
+    const data = await loginWithFirebaseToken(await u.getIdToken(true));
+    setUser(data.user);                     // JWT mới có ev = true, DB cập nhật = 1
+  }
+
+  const run = () => { void syncVerification().catch(() => {}); };
+  const unsub = onAuthStateChanged(fbAuth, run);   // khi mở lại trang
+  window.addEventListener("focus", run);           // khi quay lại từ tab email
+  return () => {
+    unsub();
+    window.removeEventListener("focus", run);
+  };
+}, [useApi]);
 
   useEffect(() => {
     if (!user) {
@@ -284,10 +422,22 @@ export default function App() {
       setHistory(getHistory(user.id));
     }
   }, [user, useApi]);
-
+  useEffect(() => {
+    void loadFromApi();
+  }, [loadFromApi]);
   const browsingDirectory = screen === "classic" && tab === "list";
   const searchText = browsingDirectory ? directoryQuery : query;
+  const allAllergies = useMemo(() => {
+  const fromSurvey = (pref.allergies ?? [])
+    .flatMap((item) => item.split(/[,;]/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set([...fromSurvey, ...chatAllergies]));
+}, [pref.allergies, chatAllergies]);
+
   const ranked = useMemo(() => {
+    
+
     const tokens = normalizeText(searchText).split(/\s+/).filter(Boolean);
     const allCampuses = browsingDirectory ? !directoryHistoryFilter : Boolean(chatFilter.place) && !intent.campus;
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
@@ -306,6 +456,7 @@ export default function App() {
 
     const list = places
       .filter((p) => allCampuses || p.campus === campus)
+      .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies))
       .map((p) => ({
         ...p,
         meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
@@ -336,7 +487,7 @@ export default function App() {
     });
     return list;
   }, [places, campus, budget, radius, onlySaved, saved, searchText, sortBy,
-      browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus]);
+      browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies]);
 
   const active: (Place & { meters: number }) | null =
     ranked.find((p) => p.id === activeId) ?? ranked[0] ?? null;
@@ -349,7 +500,7 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    const origin = CAMPUSES[campus];
+    const origin = userLoc.origin;
     setRouteLoading(true);
     setRouteError("");
     fetchWalkingRoute(origin.lat, origin.lng, active.lat, active.lng).then((r) => {
@@ -371,7 +522,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [active?.id, campus, active?.lat, active?.lng]);
+  }, [active?.id, campus, active?.lat, active?.lng, userLoc.origin.lat, userLoc.origin.lng]);
 
   useEffect(() => {
     const empty: ApiPlaceInfo = { dishes: [], menu_meta: null };
@@ -482,10 +633,20 @@ export default function App() {
         if (opts?.echo !== false) {
             setTurns((t) => [...t, { role: "user", text: "🎲 Gợi ý cho mình 5 quán" }]);
         }
-        const picks = suggestRandomPlaces(
-            ranked, ratings, opts?.pref ?? pref, CAMPUSES[campus], radius ?? ranked.reduce((max, p) => Math.max(max, p.meters), 1),
-            opts?.reset ? [] : suggestedIds, 5,
-        );
+        const activePref = opts?.pref ?? pref;
+    const mergedAllergies = Array.from(
+      new Set([...(activePref.allergies ?? []), ...chatAllergies])
+    );
+    const safeRanked = ranked.filter((p) => !shouldExcludePlace(p, mergedAllergies));
+    const picks = suggestRandomPlaces(
+      safeRanked,
+      ratings,
+      activePref,
+      CAMPUSES[campus],
+      radius ?? safeRanked.reduce((max, p) => Math.max(max, p.meters), 1),
+      opts?.reset ? [] : suggestedIds,
+      5,
+    );
         if (!picks.length) {
             setTurns((t) => [...t, {
                 role: "bot",
@@ -533,11 +694,16 @@ export default function App() {
     setOnlySaved(false);
     setSortBy("near");
     setActiveId(null);
+    setChatAllergies([]);
     setChatFilter({ food: "", place: "" });
   }
   async function sendChat(text: string) {
   const clean = text.trim();
   if (!clean) return;
+  const mentionedAllergies = extractChatAllergies(clean);
+  if (mentionedAllergies.length > 0) {
+    setChatAllergies((prev) => Array.from(new Set([...prev, ...mentionedAllergies])));
+  }
 
   if (surveyStage === "q3") {
     void finishSurvey(clean);
@@ -999,6 +1165,13 @@ export default function App() {
       setContribBusy(false);
     }
   }
+  const safeActiveInfo: ApiPlaceInfo = useMemo(
+    () => ({
+      ...activeInfo,
+      dishes: activeInfo.dishes.filter((d) => !isDishAllergic(d, allAllergies)),
+    }),
+    [activeInfo, allAllergies]
+  );
 
   if (page === "login") {
 
@@ -1058,10 +1231,11 @@ export default function App() {
             campus={campus}
             rating={ratings[active.id]}
             reviews={activeReviews}
-            info={<PlaceInfoText place={active} info={activeInfo} />}
+            info={<PlaceInfoText place={active} info={safeActiveInfo} />}
             route={{ coords: routeCoords, meta: routeMeta, loading: routeLoading, error: routeError }}
             onBack={() => setScreen("chat")}
             onSwitch={setPlaceMode}
+            loc={userLoc}
             onBigMap={() => {
               setTab("list");
               setScreen("classic");
@@ -1180,7 +1354,12 @@ export default function App() {
                           ? "ds-place-card is-on"
                           : "ds-place-card"
                       }
-                      onClick={() => setActiveId(p.id)}
+                     onClick={() => {
+                        setActiveId(p.id);
+                        setTimeout(() => {
+                          document.getElementById("place-detail-box")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        }, 50);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") setActiveId(p.id);
                       }}
@@ -1214,25 +1393,23 @@ export default function App() {
                       </div>
 
                       {/* Cột phải: Món tiêu biểu + Giá */}
+                      {/* Cột phải: Món tiêu biểu */}
                       <div className="ds-card-right">
-                        {previewDishes && previewDishes.length > 0 ? (
-                          <ul className="ds-dish-list">
-                            {previewDishes.map((d, idx) => (
-                              <li key={idx} className="ds-dish-item">
-                                <span className="ds-dish-name">{d.name}</span>
-                                <span className="ds-dish-price">
-                                  {d.price != null ? vnd(d.price) : "—"}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <div className="ds-no-dishes">
-                            <div>Loại: {p.cuisine}</div>
-                            <div className="muted">Đang cập nhật menu...</div>
-                          </div>
-                        )}
-                      </div>
+                       {p.dish_names && p.dish_names.length > 0 ? (
+                        <ul className="ds-dish-list">
+                         {p.dish_names.slice(0, 3).map((dishName, idx) => (
+                          <li key={idx} className="ds-dish-item">
+                           <span className="ds-dish-name">• {dishName}</span>
+                          </li>
+                         ))}
+                       </ul>
+                     ) : (
+                        <div className="ds-no-dishes">
+                          <div>Loại: {p.cuisine}</div>
+                          <div className="muted">Bấm vào quán để xem chi tiết menu</div>
+                        </div>
+                      )}
+                    </div>
                     </div>
                   );
                 })}
@@ -1691,7 +1868,7 @@ export default function App() {
                 className="chip"
                 target="_blank"
                 rel="noreferrer"
-                href={`https://www.google.com/maps/dir/?api=1&origin=${CAMPUSES[campus].lat},${CAMPUSES[campus].lng}&destination=${active.lat},${active.lng}&travelmode=walking`}
+                href={`https://www.google.com/maps/dir/?api=1&origin=${userLoc.origin.lat},${userLoc.origin.lng}&destination=${active.lat},${active.lng}&travelmode=walking`}
               >
                 Chỉ đường Google Maps (tab mới)
               </a>{" "}
@@ -1701,7 +1878,7 @@ export default function App() {
               <a className="chip" target="_blank" rel="noreferrer" href={mapsPinUrl(active.lat, active.lng)}>
                 Xem theo vị trí đã định vị
               </a>
-              <PlaceInfoText place={active} info={activeInfo} />
+              <PlaceInfoText place={active} info={safeActiveInfo} />
               <p className="muted">
                 Đánh giá:{" "}
                 {activeReviews.length ? `${avg.toFixed(1)}/5 · ${activeReviews.length}` : "chưa có"}
@@ -1883,9 +2060,9 @@ function LoginPage({
         </button>
         <h1 className="title">HCMUS Ăn Gì</h1>
         <p className="muted">
-          {useApi
+          {/* {useApi
             ? "Tài khoản lưu trên MySQL qua API Python."
-            : "Chế độ offline — tài khoản chỉ trên trình duyệt này."}
+            : "Chế độ offline — tài khoản chỉ trên trình duyệt này."} */}
         </p>
         <form className="stack" onSubmit={submit}>
           {mode === "up" && (

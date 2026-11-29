@@ -17,7 +17,7 @@ function authHeaders(): HeadersInit {
     : { "Content-Type": "application/json" };
 }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers ?? {}) },
@@ -178,6 +178,7 @@ export async function postChat(
     food_name?: string | null;
     place_name?: string | null;
     preference?: string;
+    allergies?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -185,6 +186,7 @@ export async function postChat(
 ) {
   return req<{
     ready: boolean;
+    blocked_by_guardrail?: boolean;
     campus?: string;
     budget?: number | null;
     budget_unlimited?: boolean;
@@ -195,6 +197,7 @@ export async function postChat(
     food_name?: string | null;
     place_name?: string | null;
     preference?: string;
+    allergies?: string[];
     reply: string;
     emotion?: EmotionContext;
     emotion_turn?: number;
@@ -313,6 +316,35 @@ export const saveSurveyApi = (a: SurveyAnswers) =>
 export const fetchPreferenceApi = () => req<UserPreference>("/api/heana/preferences");
 
 export const fetchGoogleReviews = (placeId: number) =>
-  req<{ found: boolean; rating?: number; count?: number; url?: string;
-        reviews: { author: string; rating: number; when: string; text: string }[] }>(
-    `/places/${placeId}/google-reviews`);
+  req<{
+    found: boolean;
+    rating?: number;
+    count?: number;
+    url?: string;
+    reviews: { author: string; rating: number; when: string; text: string }[];
+  }>(`/places/${placeId}/google-reviews`);
+
+  export type HeanaRankedPlace = ApiPlace & {
+  score?: number;
+  allergy_warning?: string | null;
+  safe_dishes?: ApiDish[];
+};
+
+export async function searchHeanaPlaces(params: {
+  campus: string;
+  budget?: number | null;
+  radius_m?: number | null;
+  food_name?: string | null;
+  place_name?: string | null;
+  preference?: string;
+  extra_allergies?: string[];
+}) {
+  return req<{
+    places: HeanaRankedPlace[];
+    relaxed?: boolean;
+    message?: string;
+  }>("/api/heana/search", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
