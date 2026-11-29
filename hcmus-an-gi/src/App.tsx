@@ -324,6 +324,10 @@ export default function App() {
   const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
+    // true = lần tìm trước đã ra danh sách -> tin nhắn kế tiếp là một lần tìm mới
+  const searchDone = useRef(false);
+  // tăng mỗi lần reset để buộc tính lại đường, kể cả khi quán đang chọn không đổi
+  const [searchSeq, setSearchSeq] = useState(0);
 
   const loadFromApi = useCallback(async () => {
     if (!useApi) return;
@@ -522,7 +526,7 @@ setPlaces(detailedPlaces);
     return () => {
       cancelled = true;
     };
-  }, [active?.id, campus, active?.lat, active?.lng, userLoc.origin.lat, userLoc.origin.lng]);
+    }, [searchSeq, active?.id, campus, active?.lat, active?.lng, userLoc.origin.lat, userLoc.origin.lng]);
 
   useEffect(() => {
     const empty: ApiPlaceInfo = { dishes: [], menu_meta: null };
@@ -654,6 +658,7 @@ setPlaces(detailedPlaces);
             }]);
             return;
         }
+        searchDone.current = true;
         const ids = picks.map((s) => s.place.id);
         setSuggestedIds((prev) => [...new Set([...(opts?.reset ? [] : prev), ...ids])]);
         setActiveId(ids[0]);
@@ -668,7 +673,37 @@ setPlaces(detailedPlaces);
     }
 
   /** Nút 🎲 chính: làm khảo sát trước, xong mới random dựa trên khảo sát mới. */
+   /** Xoá lịch sử chat + chỉ đường của lần tìm trước. */
+  function clearChatAndRoute() {
+    searchDone.current = false;
+    setTurns((t) => t.slice(0, 1)); // giữ lời chào
+    setSuggestedIds([]);
+    setActiveId(null);
+    setRouteCoords([]);
+    setRouteMeta(null);
+    setRouteError("");
+    setRouteLoading(false);
+    userLoc.reset(); // điểm xuất phát quay về cổng trường
+    setSearchSeq((n) => n + 1);
+  }
+
+  /** Xoá điều kiện mà bot đang nhớ từ lần tìm trước. */
+  function clearSearchContext() {
+    setIntent({});
+    setChatFilter({ food: "", place: "" });
+    setEmotionCtx(null);
+    setEmotionTurn(undefined);
+    setTurnCount(0);
+    setQuery("");
+    setBudget(null);
+    setRadius(null);
+    setOnlySaved(false);
+    setSortBy("near");
+  }
+
+  /** Nút 🎲 chính: làm khảo sát trước, xong mới random dựa trên khảo sát mới. */
   function startRandomFlow() {
+    clearChatAndRoute();
     setTurns((t) => [...t, { role: "user", text: "🎲 Gợi ý cho mình 5 quán" }]);
     startSurvey(
       false,
@@ -676,133 +711,128 @@ setPlaces(detailedPlaces);
     );
     pendingRandom.current = true; // đặt SAU startSurvey (startSurvey sẽ reset cờ này)
   }
+
   function startNewChat() {
-    setTurns((t) => t.slice(0, 1));
+    clearChatAndRoute();
+    clearSearchContext();
     setDraft("");
-    setIntent({});
-    setEmotionCtx(null);
-    setEmotionTurn(undefined);
-    setTurnCount(0);
     pendingRandom.current = false;
     setSurveyStage(null);
     setSurveyAns({ q1: "any", q2: null });
-    setSuggestedIds([]);
-    setQuery("");
     setCampus("q5");
-    setBudget(null);
-    setRadius(null);
-    setOnlySaved(false);
-    setSortBy("near");
-    setActiveId(null);
     setChatAllergies([]);
-    setChatFilter({ food: "", place: "" });
   }
-  async function sendChat(text: string) {
-  const clean = text.trim();
-  if (!clean) return;
-  const mentionedAllergies = extractChatAllergies(clean);
-  if (mentionedAllergies.length > 0) {
-    setChatAllergies((prev) => Array.from(new Set([...prev, ...mentionedAllergies])));
-  }
-
-  if (surveyStage === "q3") {
-    void finishSurvey(clean);
-    return;
-  }
-  if (surveyStage === "q1" || surveyStage === "q2") {
-    setDraft("");
-    setTurns((t) => [
-      ...t,
-      { role: "user", text: clean },
-      {
-        role: "bot",
-        text: 'Bạn bấm một lựa chọn bên trên nhé (hoặc "Bỏ qua lúc này").',
-        // gắn lại nút vì ChatHome chỉ hiện nút ở bong bóng cuối cùng
-        choices: surveyStage === "q1" ? q1Choices() : q2Choices(surveyAns.q1),
-      },
-    ]);
-    return;
-  }
-
-  setTurns(t => [
-    ...t,
-    { role: "user", text: clean }
-  ]);
-
-  setDraft("");
-
-  try {
-    if (useApi) {
-      const result = await postChat(clean, {
-        budget_unlimited: intent.budget === null,
-        radius_unlimited: intent.radiusM === null,
-        budget_is_default: intent.budgetIsDefault,
-        radius_is_default: intent.radiusIsDefault,
-        food_name: intent.foodName,
-        place_name: intent.placeName,
-        campus: intent.campus,
-        budget: intent.budget,
-        radius_m: intent.radiusM,
-        emotion: emotionCtx,
-        emotion_turn: emotionTurn,
-        turn_count: turnCount,
-      });
-
-      const nextIntent: Intent = {
-        campus: result.campus as Intent["campus"],
-        budget: result.budget_unlimited ? null : result.budget ?? undefined,
-        radiusM: result.radius_unlimited ? null : result.radius_m ?? undefined,
-        foodName: result.food_name,
-        placeName: result.place_name,
-      };
-
-      setIntent(nextIntent);
-      setChatFilter({food: result.food_name ?? "", place: result.place_name ?? ""});
-      // Persist emotion context for next turn
-      setEmotionCtx(result.emotion ?? null);
-      setEmotionTurn(result.emotion_turn);
-      setTurnCount(result.turn_count ?? turnCount + 1);
-
-      setTurns(t => [
-        ...t,
-        { role: "bot", text: result.reply }
-      ]);
-
-      if (result.ready) {
-        applyIntent(nextIntent);
-        setTurns(t => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
-        setActiveId(null);
-        void remember(clean, { campus: nextIntent.campus ?? campus, budget: nextIntent.budget ?? null, radiusM: nextIntent.radiusM ?? null });
-      }
-
-    } else {
-      // Chế độ offline vẫn sử dụng Regex cũ.
-      const result = replyFor(clean, intent);
-
-      setIntent(result.intent);
-      setChatFilter({food: result.intent.foodName ?? "", place: result.intent.placeName ?? ""});
-
-      setTurns(t => [
-        ...t,
-        { role: "bot", text: result.say }
-      ]);
-
-      if (result.ready) {
-        applyIntent(result.intent);
-        setTurns(t => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
-        setActiveId(null);
-      }
+    async function sendChat(text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    const mentionedAllergies = extractChatAllergies(clean);
+    if (mentionedAllergies.length > 0) {
+      setChatAllergies((prev) => Array.from(new Set([...prev, ...mentionedAllergies])));
     }
-  } catch (error) {
-    setTurns(t => [
-      ...t,
-      {
-        role: "bot",
-        text: "Không thể xử lý yêu cầu. Bạn hãy kiểm tra kết nối backend."
+
+    if (surveyStage === "q3") {
+      void finishSurvey(clean);
+      return;
+    }
+    if (surveyStage === "q1" || surveyStage === "q2") {
+      setDraft("");
+      setTurns((t) => [
+        ...t,
+        { role: "user", text: clean },
+        {
+          role: "bot",
+          text: 'Bạn bấm một lựa chọn bên trên nhé (hoặc "Bỏ qua lúc này").',
+          // gắn lại nút vì ChatHome chỉ hiện nút ở bong bóng cuối cùng
+          choices: surveyStage === "q1" ? q1Choices() : q2Choices(surveyAns.q1),
+        },
+      ]);
+      return;
+    }
+
+    // Lần tìm trước đã xong -> bắt đầu sạch. Dị ứng đã nói trong chat được GIỮ lại.
+    const isNewSearch = searchDone.current;
+    if (isNewSearch) {
+      clearChatAndRoute();
+      clearSearchContext();
+    }
+    // setState chưa có hiệu lực trong lượt này nên phải dùng biến cục bộ
+    const prevIntent: Intent = isNewSearch ? {} : intent;
+    const prevTurnCount = isNewSearch ? 0 : turnCount;
+
+    setTurns((t) => [...t, { role: "user", text: clean }]);
+    setDraft("");
+
+    try {
+      if (useApi) {
+        const result = await postChat(clean, {
+          budget_unlimited: prevIntent.budget === null,
+          radius_unlimited: prevIntent.radiusM === null,
+          budget_is_default: prevIntent.budgetIsDefault,
+          radius_is_default: prevIntent.radiusIsDefault,
+          food_name: prevIntent.foodName,
+          place_name: prevIntent.placeName,
+          campus: prevIntent.campus,
+          budget: prevIntent.budget,
+          radius_m: prevIntent.radiusM,
+          emotion: isNewSearch ? null : emotionCtx,
+          emotion_turn: isNewSearch ? undefined : emotionTurn,
+          turn_count: prevTurnCount,
+        });
+
+        const nextIntent: Intent = {
+          campus: result.campus as Intent["campus"],
+          budget: result.budget_unlimited ? null : result.budget ?? undefined,
+          radiusM: result.radius_unlimited ? null : result.radius_m ?? undefined,
+          foodName: result.food_name,
+          placeName: result.place_name,
+        };
+
+        setIntent(nextIntent);
+        setChatFilter({ food: result.food_name ?? "", place: result.place_name ?? "" });
+        // Persist emotion context for next turn
+        setEmotionCtx(result.emotion ?? null);
+        setEmotionTurn(result.emotion_turn);
+        setTurnCount(result.turn_count ?? prevTurnCount + 1);
+
+        setTurns((t) => [...t, { role: "bot", text: result.reply }]);
+
+        if (result.ready) {
+          searchDone.current = true;
+          applyIntent(nextIntent);
+          setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
+          setActiveId(null);
+          void remember(clean, {
+            campus: nextIntent.campus ?? campus,
+            budget: nextIntent.budget ?? null,
+            radiusM: nextIntent.radiusM ?? null,
+          });
+        }
+      } else {
+        // Chế độ offline vẫn sử dụng Regex cũ.
+        const result = replyFor(clean, prevIntent);
+
+        setIntent(result.intent);
+        setChatFilter({
+          food: result.intent.foodName ?? "",
+          place: result.intent.placeName ?? "",
+        });
+
+        setTurns((t) => [...t, { role: "bot", text: result.say }]);
+
+        if (result.ready) {
+          searchDone.current = true;
+          applyIntent(result.intent);
+          setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
+          setActiveId(null);
+        }
       }
-    ]);
+    } catch {
+      setTurns((t) => [
+        ...t,
+        { role: "bot", text: "Không thể xử lý yêu cầu. Bạn hãy kiểm tra kết nối backend." },
+      ]);
+    }
   }
-}
 
   function reloadPlaces() {
     if (useApi) {
