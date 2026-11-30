@@ -15,7 +15,7 @@ import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
 import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
-import { avatarSrc, fetchMe } from "./lib/api";
+import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
 
 import {
@@ -48,6 +48,7 @@ import {
   type ApiSavedPlace,
   type EmotionContext,
   type ScannedDish,
+  type HeanaRankedPlace
 } from "./lib/api";
 import { mapsPinUrl, mapsSearchUrl, splitAddress } from "./lib/maps";
 import { shrinkImage } from "./lib/image";
@@ -284,7 +285,8 @@ export default function App() {
 
   const [chatFilter, setChatFilter] = useState({ food: "", place: "" });
   const [chatAllergies, setChatAllergies] = useState<string[]>([]);
-
+  const [serverRankedIds, setServerRankedIds] = useState<number[] | null>(null);
+  const [serverPriceRange, setServerPriceRange] = useState<Record<number, { min: number; max: number }>>({});
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       role: "bot",
@@ -453,20 +455,36 @@ setPlaces(detailedPlaces);
 }, [pref.allergies, chatAllergies]);
 
   const ranked = useMemo(() => {
-    
-
     const tokens = normalizeText(searchText).split(/\s+/).filter(Boolean);
-    const allCampuses = browsingDirectory ? !directoryHistoryFilter : Boolean(chatFilter.place) && !intent.campus;
+    const allCampuses = browsingDirectory
+      ? !directoryHistoryFilter
+      : Boolean(chatFilter.place) && !intent.campus;
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
 
     const food = browsingDirectory ? "" : normalizeText(chatFilter.food);
     const placeQ = browsingDirectory ? "" : normalizeText(chatFilter.place);
 
-    // 3 = tên quán chứa món, 2 = có món trong menu, 1 = loại món khớp, 0 = không liên quan
+    // Nếu đang ở khung chat và đã có kết quả xếp hạng từ công thức Backend
+    if (!browsingDirectory && serverRankedIds !== null) {
+      const orderMap = new Map(serverRankedIds.map((id, idx) => [id, idx]));
+      const list = places
+        .filter((p) => orderMap.has(p.id))
+        .filter((p) => !onlySaved || saved.includes(p.id))
+        .map((p) => ({
+          ...p,
+          price_min: serverPriceRange[p.id]?.min ?? p.price_min,
+          price_max: serverPriceRange[p.id]?.max ?? p.price_max,
+          meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
+        }));
+      list.sort((a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0));
+      return list;
+    }
+
+    // Fallback (tab Danh sách quán hoặc chế độ offline)
     const relevance = (p: Place) => {
       if (!food) return 0;
-      if  (normalizeText(p.name).includes(food)) return 3;
-      if ((p.dish_names ?? []).some((d) => normalizeText(d).includes(food))) return 2;
+      if ((p.dish_names ?? []).some((d) => normalizeText(d).includes(food))) return 3;
+      if (normalizeText(p.name).includes(food)) return 2;
       if (normalizeText(p.cuisine).includes(food)) return 1;
       return 0;
     };
@@ -478,7 +496,29 @@ setPlaces(detailedPlaces);
         ...p,
         meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
       }))
-      .filter((p) => !limitResults || ((budgetMin === null || p.price_max >= budgetMin) && (budget === null || p.price_min <= budget) && (radius === null || p.meters <= radius * 1.2)))
+      .filter((p) => {
+        if (!limitResults) return true;
+        if (radius !== null && p.meters > radius * 1.2) return false;
+
+        const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
+        if (dishes.length > 0 && (food || budgetMin !== null || budget !== null)) {
+          const matching = dishes.filter((d) => {
+            if (isDishAllergic(d, allAllergies)) return false;
+            if (food && !normalizeText(d.name).includes(food)) return false;
+            if (budgetMin !== null || budget !== null) {
+              if (d.price == null || d.price <= 0) return false;
+              if (budgetMin !== null && d.price < budgetMin) return false;
+              if (budget !== null && d.price > budget) return false;
+            }
+            return true;
+          });
+          return matching.length > 0;
+        }
+
+        if (budgetMin !== null && p.price_max > 0 && p.price_max < budgetMin) return false;
+        if (budget !== null && p.price_min > 0 && p.price_min > budget) return false;
+        return true;
+      })
       .filter((p) => !onlySaved || saved.includes(p.id))
       .filter((p) => {
         if (browsingDirectory) {
@@ -487,7 +527,7 @@ setPlaces(detailedPlaces);
           return tokens.every((t) => hay.includes(t));
         }
         if (placeQ && !normalizeText(p.name).includes(placeQ)) return false;
-        if (food && relevance(p) === 0) return false; // loại hẳn quán không liên quan
+        if (food && relevance(p) === 0) return false;
         return true;
       });
 
@@ -503,8 +543,11 @@ setPlaces(detailedPlaces);
       return diff || a.meters - b.meters;
     });
     return list;
-  }, [places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
-      browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies]);
+  }, [
+    places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
+    browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies,
+    serverRankedIds, serverPriceRange,
+  ]);
 
   const active: (Place & { meters: number }) | null =
     ranked.find((p) => p.id === activeId) ?? ranked[0] ?? null;
@@ -705,6 +748,8 @@ setPlaces(detailedPlaces);
   function clearSearchContext() {
     setIntent({});
     setChatFilter({ food: "", place: "" });
+    setServerRankedIds(null);
+    setServerPriceRange({});
     setEmotionCtx(null);
     setEmotionTurn(undefined);
     setTurnCount(0);
@@ -816,10 +861,40 @@ setPlaces(detailedPlaces);
         if (result.ready) {
           searchDone.current = true;
           applyIntent(nextIntent);
+
+          const activeCampus = nextIntent.campus ?? campus;
+          const origin = CAMPUSES[activeCampus];
+          const mergedAllergies = Array.from(
+            new Set([...allAllergies, ...mentionedAllergies, ...(result.allergies ?? [])])
+          );
+
+          try {
+            const rankedRes = await searchHeanaPlaces({
+              campus: activeCampus,
+              user_lat: origin.lat,
+              user_lng: origin.lng,
+              budget_min: result.budget_unlimited ? null : (nextIntent.budgetMin ?? null),
+              budget: result.budget_unlimited ? null : (nextIntent.budget ?? null),
+              radius_m: result.radius_unlimited ? null : (nextIntent.radiusM ?? null),
+              required_dish: nextIntent.foodName ?? null,
+              place_name: nextIntent.placeName ?? null,
+              allergies: mergedAllergies,
+            });
+            setServerRankedIds(rankedRes.places.map((p) => p.place_id));
+            const ranges: Record<number, { min: number; max: number }> = {};
+            for (const p of rankedRes.places) {
+              ranges[p.place_id] = { min: p.price_min, max: p.price_max };
+            }
+            setServerPriceRange(ranges);
+          } catch {
+            setServerRankedIds(null);
+            setServerPriceRange({});
+          }
+
           setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
           setActiveId(null);
           void remember(clean, {
-            campus: nextIntent.campus ?? campus,
+            campus: activeCampus,
             budget: nextIntent.budget ?? null,
             radiusM: nextIntent.radiusM ?? null,
           });
