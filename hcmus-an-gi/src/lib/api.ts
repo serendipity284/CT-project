@@ -326,28 +326,57 @@ export const fetchGoogleReviews = (placeId: number) =>
     reviews: { author: string; rating: number; when: string; text: string }[];
   }>(`/places/${placeId}/google-reviews`);
 
-  export type HeanaRankedPlace = ApiPlace & {
-  score?: number;
+export type HeanaRankedPlace = {
+  place_id: number;
+  name: string;
+  campus: string;
+  address: string;
+  lat: number;
+  lng: number;
+  hours_text: string;
+  price_min: number;
+  price_max: number;
+  cuisine: string;
+  rating_avg: number;
+  rating_count: number;
+  distance_m: number;
+  score: number;
   allergy_warning?: string | null;
-  safe_dishes?: ApiDish[];
+  matched_dishes: {
+    dish_id: number;
+    dish_name: string;
+    price: number;
+    ingredients: string[];
+  }[];
 };
-
 export async function searchHeanaPlaces(params: {
   campus: string;
+  user_lat: number;
+  user_lng: number;
+  budget_min?: number | null;
   budget?: number | null;
   radius_m?: number | null;
-  food_name?: string | null;
+  required_dish?: string | null;
   place_name?: string | null;
-  preference?: string;
-  extra_allergies?: string[];
+  allergies?: string[];
 }) {
   return req<{
     places: HeanaRankedPlace[];
-    relaxed?: boolean;
-    message?: string;
+    total: number;
+    relaxation?: unknown;
   }>("/api/heana/search", {
     method: "POST",
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      campus: params.campus,
+      user_lat: params.user_lat,
+      user_lng: params.user_lng,
+      budget_min: params.budget_min ?? null,
+      budget: params.budget ?? null,
+      radius_m: params.radius_m ?? null,
+      required_dish: params.required_dish ?? null,
+      place_name: params.place_name ?? null,
+      allergies: params.allergies ?? [],
+    }),
   });
 }
 

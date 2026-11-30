@@ -278,9 +278,11 @@ def search_places(
         user_lat=body.user_lat,
         user_lng=body.user_lng,
         required_dish=body.required_dish,
+        place_name=body.place_name,
+        min_price=body.budget_min,
         max_price=body.budget,
-        max_radius_m=float(body.radius_m),
-        top_k=15,
+        max_radius_m=float(body.radius_m) if body.radius_m is not None else None,
+        top_k=50,
     )
 
     return SearchResponse(
