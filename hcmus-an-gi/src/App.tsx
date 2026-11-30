@@ -17,6 +17,7 @@ import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
 import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
+import { updateNameApi } from "./lib/api";
 
 import {
   apiEnabled, 
@@ -79,7 +80,8 @@ import {
   getGuestPref,
   setGuestPref,
   isSurveySkipped,
-  setSurveySkipped,
+    setSurveySkipped,
+  renameUser,
   type HistoryItem,
   type Review,
   type User,
@@ -974,8 +976,18 @@ setPlaces(detailedPlaces);
     } else {
       setSaved(toggleSave(user.id, placeId));
     }
-  }
+    }
 
+    async function changeName(name: string) {
+        if (!user) return;
+        if (useApi) {
+            const res = await updateNameApi(name);
+            setUser({ ...user, name: res.user.name });
+        } else {
+            const next = renameUser(user.id, name);
+            if (next) setUser(next);
+        }
+    }
   function clearMenuFiles() {
     setMenuFiles((prev) => {
       prev.forEach((m) => URL.revokeObjectURL(m.url));
@@ -1181,7 +1193,7 @@ setPlaces(detailedPlaces);
     }
   }
 
-  async function submitContribution(e: React.FormEvent) {
+    async function submitContribution(e: React.SyntheticEvent) {
     e.preventDefault();
     if (!user) {
       setContribMsg("Cần đăng nhập để đóng góp quán.");
@@ -1317,6 +1329,7 @@ setPlaces(detailedPlaces);
                 canEdit={useApi}
                 onBack={() => setScreen("chat")}
                 onAvatarChange={setAvatarUrl}
+                onNameChange={changeName}
             />
         );
     }
@@ -2140,7 +2153,7 @@ function LoginPage({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: React.FormEvent) {
+    async function submit(e: React.SyntheticEvent) {
     e.preventDefault();
     setError("");
     setBusy(true);
