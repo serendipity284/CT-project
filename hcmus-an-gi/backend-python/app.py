@@ -249,6 +249,29 @@ def reset_avatar(user: dict = Depends(current_user)):
     _delete_avatar_file(old)
     return {"ok": True, "user": _public_user(row)}
 
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+@app.patch("/users/me")
+def update_me(body: NameIn, user: dict = Depends(current_user)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Ten khong duoc de trong")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("UPDATE users SET name=%s WHERE id=%s", (name, user["id"]))
+        conn.commit()
+        cur.execute("SELECT id, email, name, avatar_url FROM users WHERE id=%s", (user["id"],))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Khong tim thay tai khoan")
+        return {"ok": True, "user": _public_user(row)}
+    finally:
+        cur.close()
+        conn.close()
+
 # ---------------------------------------------------------------- dinh vi dia chi
 GEO_UA = "hcmus-an-gi/1.0 (student project)"
 

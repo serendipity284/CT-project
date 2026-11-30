@@ -378,3 +378,18 @@ export async function uploadAvatar(file: File) {
 
 export const resetAvatarApi = () =>
     req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });
+
+
+export async function updateNameApi(name: string) {
+  const data = await req<{ ok: boolean; user: MeUser }>("/users/me", {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+  // cập nhật bản lưu trong localStorage cho khớp
+  try {
+    const raw = localStorage.getItem("hcmus_api_user");
+    const cur = raw ? JSON.parse(raw) : {};
+    localStorage.setItem("hcmus_api_user", JSON.stringify({ ...cur, name: data.user.name }));
+  } catch { /* */ }
+  return data;
+}

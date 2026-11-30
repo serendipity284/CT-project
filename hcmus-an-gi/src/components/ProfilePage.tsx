@@ -11,12 +11,32 @@ type Props = {
     canEdit: boolean; // chỉ sửa được ảnh khi có backend
     onBack: () => void;
     onAvatarChange: (url: string | null) => void;
+    onNameChange: (name: string) => Promise<void>;
 };
 
-export function ProfilePage({ name, email, avatarUrl, canEdit, onBack, onAvatarChange }: Props) {
+export function ProfilePage({ name, email, avatarUrl, canEdit, onBack, onAvatarChange, onNameChange }: Props) {
     const fileRef = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState("");
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState(name);
+
+    async function saveName() {
+        const clean = draft.trim();
+        if (!clean) { setMsg("Tên không được để trống."); return; }
+        if (clean === name) { setEditing(false); return; }
+        setBusy(true);
+        setMsg("");
+        try {
+            await onNameChange(clean);
+            setEditing(false);
+            setMsg("Đã đổi tên.");
+        } catch (e) {
+            setMsg(e instanceof Error ? e.message : "Không đổi được tên");
+        } finally {
+            setBusy(false);
+        }
+    }
 
     async function pick(file?: File) {
         if (!file) return;
@@ -62,7 +82,37 @@ export function ProfilePage({ name, email, avatarUrl, canEdit, onBack, onAvatarC
 
                 <div className="hx-page-body hx-profile">
                     <UserAvatar name={name} url={avatarUrl} size={112} />
-                    <h3 className="hx-page-h3">{name}</h3>
+                    {editing ? (
+                        <div className="hx-profile-actions">
+                            <input
+                                className="field"
+                                style={{ maxWidth: "16rem" }}
+                                value={draft}
+                                maxLength={120}
+                                autoFocus
+                                onChange={(e) => setDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") void saveName();
+                                    if (e.key === "Escape") { setEditing(false); setDraft(name); }
+                                }}
+                            />
+                            <button type="button" className="hx-switch" disabled={busy} onClick={() => void saveName()}>
+                                {busy ? "Đang lưu…" : "Lưu"}
+                            </button>
+                            <button type="button" className="hx-back-btn" disabled={busy}
+                                onClick={() => { setEditing(false); setDraft(name); setMsg(""); }}>
+                                Hủy
+                            </button>
+                        </div>
+                    ) : (
+                        <div className="hx-profile-actions">
+                            <h3 className="hx-page-h3" style={{ margin: 0 }}>{name}</h3>
+                            <button type="button" className="hx-back-btn"
+                                onClick={() => { setDraft(name); setEditing(true); setMsg(""); }}>
+                                Đổi tên
+                            </button>
+                        </div>
+                    )}
                     <p className="hx-muted">{email}</p>
 
                     {canEdit ? (
