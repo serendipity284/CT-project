@@ -269,6 +269,7 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [campus, setCampus] = useState<CampusId>("q5");
   const userLoc = useUserLocation(campus);
+  const [budgetMin, setBudgetMin] = useState<number | null>(null);
   const [budget, setBudget] = useState<number | null>(null);
   const [radius, setRadius] = useState<number | null>(null);
   const [onlySaved, setOnlySaved] = useState(false);
@@ -477,7 +478,7 @@ setPlaces(detailedPlaces);
         ...p,
         meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
       }))
-      .filter((p) => !limitResults || ((budget === null || p.price_min <= budget * 1.1) && (radius === null || p.meters <= radius * 1.2)))
+      .filter((p) => !limitResults || ((budgetMin === null || p.price_max >= budgetMin) && (budget === null || p.price_min <= budget) && (radius === null || p.meters <= radius * 1.2)))
       .filter((p) => !onlySaved || saved.includes(p.id))
       .filter((p) => {
         if (browsingDirectory) {
@@ -502,7 +503,7 @@ setPlaces(detailedPlaces);
       return diff || a.meters - b.meters;
     });
     return list;
-  }, [places, campus, budget, radius, onlySaved, saved, searchText, sortBy,
+  }, [places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
       browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies]);
 
   const active: (Place & { meters: number }) | null =
@@ -638,6 +639,7 @@ setPlaces(detailedPlaces);
 
   function applyIntent(next: Intent) {
     if (next.campus) setCampus(next.campus);
+    setBudgetMin(next.budgetMin ?? null);
     if (next.budget !== undefined) setBudget(next.budget);
     if (next.radiusM !== undefined) setRadius(next.radiusM);
   }
@@ -707,6 +709,7 @@ setPlaces(detailedPlaces);
     setEmotionTurn(undefined);
     setTurnCount(0);
     setQuery("");
+    setBudgetMin(null);
     setBudget(null);
     setRadius(null);
     setOnlySaved(false);
@@ -777,7 +780,8 @@ setPlaces(detailedPlaces);
     try {
       if (useApi) {
         const result = await postChat(clean, {
-          budget_unlimited: prevIntent.budget === null,
+          budget_min: prevIntent.budgetMin,
+          budget_unlimited: prevIntent.budget === null && prevIntent.budgetMin == null,
           radius_unlimited: prevIntent.radiusM === null,
           budget_is_default: prevIntent.budgetIsDefault,
           radius_is_default: prevIntent.radiusIsDefault,
@@ -793,7 +797,8 @@ setPlaces(detailedPlaces);
 
         const nextIntent: Intent = {
           campus: result.campus as Intent["campus"],
-          budget: result.budget_unlimited ? null : result.budget ?? undefined,
+          budgetMin: result.budget_min ?? null,
+          budget: result.budget ?? null,
           radiusM: result.radius_unlimited ? null : result.radius_m ?? undefined,
           foodName: result.food_name,
           placeName: result.place_name,
@@ -1880,6 +1885,7 @@ setPlaces(detailedPlaces);
                         setCampus(h.campus as CampusId);
                         setDirectoryHistoryFilter(true);
                         setDirectoryQuery("");
+                        setBudgetMin(null);
                         setBudget(h.budget);
                         setRadius(h.radiusM);
                         setTab("list");

@@ -74,6 +74,10 @@ Nếu người dùng yêu cầu bỏ giới hạn, đặt budget_unlimited hoặ
 cho đúng tiêu chí và để giá trị tương ứng null. Nếu không nhắc tiêu chí, để null và cờ false.
 
 ## TRÍCH XUẤT NGÂN SÁCH (budget)
+budget là giá tối đa, budget_min là giá tối thiểu. Hai cận tính cả mức đã nêu.
+- "tối đa 50k" hoặc "50k": budget=50000, budget_min=null.
+- "ít nhất 30k", "trên 30k": budget_min=30000, budget=null.
+- "từ 30 đến 50 nghìn": budget_min=30000, budget=50000.
 Luôn trả về số nguyên VND:
 - "35k" = 35000, "35K" = 35000, "35 K" = 35000
 - "35.000" = 35000, "35,000" = 35000

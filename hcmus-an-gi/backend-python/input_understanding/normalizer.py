@@ -15,7 +15,9 @@ Hỗ trợ các định dạng:
 Tất cả giá trị trả về dạng số nguyên VND (int) hoặc None nếu không hợp lệ.
 """
 
+import json
 import re
+from pathlib import Path
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -67,6 +69,7 @@ def normalize_budget(raw: object) -> Optional[int]:
         return None
 
     # Xóa ký hiệu tiền tệ ở cuối/đầu (vnd, vnđ, đ, ₫, đồng)
+    text = re.sub(r"(?<=\d)\s*(?:vnd|vnđ|dong|đồng|d|đ|₫)$", "", text, flags=re.I)
     text = re.sub(r"(?i)\b(?:vnd|vnđ|d|đ|đồng|dong)\b", "", text)
     text = re.sub(r"[₫đĐ]", "", text)
     text = text.strip()
@@ -219,3 +222,32 @@ def normalize_budget_text(text: str) -> Optional[int]:
             return val
 
     return None
+
+
+_BOUNDS = json.loads(Path(__file__).with_name("budget_patterns.json").read_text(encoding="utf-8"))
+_AMOUNT = _BOUNDS["amount"]
+
+
+def parse_budget_bounds(text: str) -> tuple[Optional[int], Optional[int]]:
+    """Parse accent-folded chat text into inclusive VND bounds."""
+    price_range = re.search(r"(?<!\w)" + _AMOUNT + _BOUNDS["range"] + _AMOUNT, text)
+    if price_range:
+        left, left_unit, right, right_unit = price_range.groups()
+        low = normalize_budget(left + (left_unit or right_unit or ""))
+        high = normalize_budget(right + (right_unit or left_unit or ""))
+        if low and high and low <= high:
+            return low, high
+        return None, None
+
+    minimum = re.search(_BOUNDS["minimum"] + _AMOUNT, text)
+    maximum = re.search(_BOUNDS["maximum"] + _AMOUNT, text)
+    minimum = minimum or re.search(r"(?<!\w)" + _AMOUNT + _BOUNDS["above"], text)
+
+    def value(match):
+        return normalize_budget(match[1] + (match[2] or "")) if match else None
+
+    if minimum or maximum:
+        return value(minimum), value(maximum)
+    # Remove distances before the legacy parser looks for a bare amount.
+    text = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:km|met|m)\b", "", text)
+    return None, normalize_budget_text(text)
