@@ -299,3 +299,23 @@ def test_unlimited_filters_survive_followups_and_can_be_replaced(offline):
     assert nearby["radius_m"] == 500 and not nearby["radius_unlimited"]
     assert nearby["budget"] is None and nearby["budget_unlimited"]
     assert nearby["food_name"] == "mì" and nearby["campus"] == "q5"
+
+
+@pytest.mark.parametrize("message, low, high", [
+    ("Tìm cơm tấm tối đa 45k", None, 45000),
+    ("Tìm cơm tấm tối thiểu 30k", 30000, None),
+    ("ít nhất 35.000đ", 35000, None),
+    ("50 nghìn trở lên", 50000, None),
+    ("ở quán Cô Ba từ 30 đến 50 nghìn", 30000, 50000),
+    ("30–50k trong 500m", 30000, 50000),
+    ("trong khoảng 500m", None, None),
+])
+def test_chat_budget_bounds(message, low, high):
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")):
+        result = client.post("/chat", json={"message": message, "campus": "q5"}).json()
+        assert result["ready"]
+        assert (result["budget_min"], result["budget"]) == (low, high)
+        followup = client.post("/chat", json={**result, "message": "bán kính 1km"}).json()
+        assert (followup["budget_min"], followup["budget"]) == (low, high)
+        cleared = client.post("/chat", json={**followup, "message": "bỏ giới hạn giá"}).json()
+        assert cleared["budget_unlimited"] and cleared["budget_min"] is None and cleared["budget"] is None

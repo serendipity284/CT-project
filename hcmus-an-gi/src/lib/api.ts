@@ -170,6 +170,7 @@ export async function postChat(
   slots: {
     campus?: string;
     budget?: number | null;
+    budget_min?: number | null;
     budget_unlimited?: boolean;
     budget_is_default?: boolean;
     radius_m?: number | null;
@@ -189,6 +190,7 @@ export async function postChat(
     blocked_by_guardrail?: boolean;
     campus?: string;
     budget?: number | null;
+    budget_min?: number | null;
     budget_unlimited?: boolean;
     budget_is_default?: boolean;
     radius_m?: number | null;

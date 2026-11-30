@@ -51,7 +51,7 @@ from auth_deps import current_user, verified_user
 from input_understanding.extractor import extract_intent
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
-from input_understanding.normalizer import normalize_budget, normalize_budget_text
+from input_understanding.normalizer import parse_budget_bounds
 from input_understanding.food import slugify_food, extract_search_keywords, fallback_extract_food
 
 import firebase_admin
@@ -883,13 +883,6 @@ def normalize_text(text: str) -> str:
 
     return text
 
-def parse_money(text: str):
-    """Nhan dien ngan sach trong van ban thuong (fallback khi Gemini loi).
-    Dung normalize_budget_text tu normalizer.py de ho tro day du cac dinh dang VND."""
-    return normalize_budget_text(text)
-
-
-
 def parse_radius(text: str):
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(km|m|met)\b", text, re.I)
     if not m:
@@ -902,7 +895,8 @@ def parse_radius(text: str):
 class ChatBody(BaseModel):
     message: str
     campus: Optional[str] = None
-    budget: Optional[int] = None
+    budget: Optional[int] = None  # Upper bound in VND
+    budget_min: Optional[int] = None
     budget_unlimited: bool = False
     budget_is_default: Optional[bool] = False
     radius_m: Optional[int] = None
@@ -992,6 +986,7 @@ def chat(body: ChatBody):
 
     previous = {
         "campus": body.campus,
+        "budget_min": None if body.budget_is_default else body.budget_min,
         "budget": None if body.budget_is_default else body.budget,
         "budget_unlimited": body.budget_unlimited,
         "budget_is_default": body.budget_is_default or False,
@@ -1020,6 +1015,7 @@ def chat(body: ChatBody):
 
     except Exception as e:
         # Fallback nhận diện dị ứng (khi Gemini offline)
+        intent = previous.copy()
         merged_all = list(intent.get("allergies") or [])
         for pat in (
             r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
@@ -1041,8 +1037,6 @@ def chat(body: ChatBody):
         # Chuyển văn bản về dạng không dấu để Regex dễ nhận diện
 
         # Giữ lại ngữ cảnh trước đó
-        intent = previous.copy()
-
         # Nhận diện địa điểm
         if CAMPUS_Q5.search(normalized_message):
             intent["campus"] = "q5"
@@ -1055,9 +1049,7 @@ def chat(body: ChatBody):
         budget_message = body.message
         if food_res.place_name:
             budget_message = budget_message.replace(food_res.place_name, "", 1)
-        money = parse_money(budget_message)
-        if money is None:
-            money = parse_money(normalize_text(budget_message))
+        low, high = parse_budget_bounds(normalize_text(budget_message))
 
         radius = parse_radius(normalized_message)
 
@@ -1094,7 +1086,7 @@ def chat(body: ChatBody):
             intent["emotion"] = {"category": emo_cat, "confidence": 0.85, "wants_food_suggestion": wants_food}
             intent["emotion_turn"] = turn
 
-        merge_limits(intent, {"budget": money, "radius_m": radius, **unlimited})
+        merge_limits(intent, {"budget_min": low, "budget": high, "radius_m": radius, **unlimited})
 
     # --- Guardrail kiểm tra chất vi lượng / phụ gia không thể xác minh ---
     raw_allergies = intent.get("allergies") or []
@@ -1105,6 +1097,7 @@ def chat(body: ChatBody):
             "ready": False,
             "blocked_by_guardrail": True,
             "campus": intent.get("campus"),
+            "budget_min": intent.get("budget_min"),
             "budget": intent.get("budget"),
             "budget_unlimited": intent.get("budget_unlimited", False),
             "budget_is_default": intent.get("budget_is_default", False),
@@ -1148,7 +1141,7 @@ def chat(body: ChatBody):
             reply = "Bạn muốn tìm quán ở cơ sở Quận 5 hay Làng Đại học?"
         ready = False
 
-    elif not intent.get("budget") and not intent.get("budget_unlimited"):
+    elif not intent.get("budget_min") and not intent.get("budget") and not intent.get("budget_unlimited"):
         reply = "Ngân sách tối đa mỗi người của bạn là bao nhiêu?"
         ready = False
 
@@ -1167,13 +1160,19 @@ def chat(body: ChatBody):
             details.append(f"khu vực {campus_label}")
         if intent.get("preference"):
             details.append(f"sở thích {intent['preference']}")
-        budget_label = "ngân sách mặc định" if intent.get("budget_is_default") else "ngân sách"
         radius_label = "bán kính mặc định" if intent.get("radius_is_default") else "bán kính"
         if intent.get("budget_unlimited"):
             details.append("không giới hạn giá")
         else:
-            budget_text = f"{intent['budget']:,}".replace(",", ".")
-            details.append(f"{budget_label} {budget_text}đ")
+            low, high = intent.get("budget_min"), intent.get("budget")
+            def vnd(value):
+                return f"{value:,}đ".replace(",", ".")
+            if low and high:
+                details.append(f"ngân sách từ {vnd(low)} đến {vnd(high)}")
+            elif low:
+                details.append(f"ngân sách tối thiểu {vnd(low)}")
+            else:
+                details.append(f"ngân sách tối đa {vnd(high)}")
         if intent.get("radius_unlimited"):
             details.append("không giới hạn bán kính")
         else:
@@ -1186,6 +1185,7 @@ def chat(body: ChatBody):
     return {
         "ready": ready,
         "campus": intent.get("campus"),
+        "budget_min": intent.get("budget_min"),
         "budget": intent.get("budget"),
         "budget_unlimited": intent.get("budget_unlimited", False),
         "budget_is_default": intent.get("budget_is_default", False),
