@@ -7,8 +7,8 @@ from google import genai
 from google.genai import types
 
 from .food import fallback_extract_food, remove_accents
+from .normalizer import parse_budget_bounds
 from .schemas import ExtractedIntent
-
 
 # Đọc file .env nằm trong backend-python
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -74,6 +74,10 @@ Nếu người dùng yêu cầu bỏ giới hạn, đặt budget_unlimited hoặ
 cho đúng tiêu chí và để giá trị tương ứng null. Nếu không nhắc tiêu chí, để null và cờ false.
 
 ## TRÍCH XUẤT NGÂN SÁCH (budget)
+budget là giá tối đa, budget_min là giá tối thiểu. Hai cận tính cả mức đã nêu.
+- "tối đa 50k" hoặc "50k": budget=50000, budget_min=null.
+- "ít nhất 30k", "trên 30k": budget_min=30000, budget=null.
+- "từ 30 đến 50 nghìn": budget_min=30000, budget=50000.
 Luôn trả về số nguyên VND:
 - "35k" = 35000, "35K" = 35000, "35 K" = 35000
 - "35.000" = 35000, "35,000" = 35000
@@ -114,6 +118,23 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
             )
             if response.text:
                 extracted = ExtractedIntent.model_validate_json(response.text)
+                budget_text = message
+                if extracted.place_name:
+                    budget_text = budget_text.replace(extracted.place_name, "", 1)
+                parsed_min, parsed_max = parse_budget_bounds(
+                    remove_accents(budget_text).casefold()
+                )
+                if parsed_min is not None or parsed_max is not None:
+                    extracted.budget_min = parsed_min
+                    extracted.budget = parsed_max
+                    extracted.budget_unlimited = False
+
+                # Gộp thêm dị ứng bắt được bằng regex
+                merged_allergies = list(extracted.allergies or [])
+                for a in _extract_allergies_fallback(message):
+                    if a not in merged_allergies:
+                        merged_allergies.append(a)
+                extracted.allergies = merged_allergies
                 # Recover the original spelling and modifiers if the model shortens a name.
                 fallback = fallback_extract_food(message)
                 if not extracted.place_name and not extracted.food_name:

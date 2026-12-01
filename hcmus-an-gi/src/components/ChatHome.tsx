@@ -115,6 +115,14 @@ export function ChatHome({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns.length]);
+    // chat đổi (kể cả reset) -> đóng popup "Chi tiết / Chỉ đường" của danh sách cũ
+  useEffect(() => {
+    setPop(null);
+  }, [turns]);
+    // chat đổi (kể cả reset) -> đóng popup "Chi tiết / Chỉ đường" của danh sách cũ
+  useEffect(() => {
+    setPop(null);
+  }, [turns]);
 
   const go = (to: NavTarget) => {
     setOpen(false);

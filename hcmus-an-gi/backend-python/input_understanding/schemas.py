@@ -34,7 +34,8 @@ class ExtractedIntent(BaseModel):
     campus: Optional[Literal["q5", "lang"]] = None
 
     # Ngân sách (VND)
-    budget: Optional[int] = None
+    budget: Optional[int] = None  # Upper bound in VND
+    budget_min: Optional[int] = None
     budget_unlimited: bool = False
     budget_is_default: bool = False
 
