@@ -77,10 +77,10 @@ import {
   toggleSave,
   addContribution,
   getContributions,
-  getGuestPref,
-  setGuestPref,
-  isSurveySkipped,
-    setSurveySkipped,
+  // getGuestPref,
+  // setGuestPref,
+  // isSurveySkipped,
+  // setSurveySkipped,
   renameUser,
   type HistoryItem,
   type Review,
@@ -253,7 +253,7 @@ function hasAllergen(place: Place, allergies: string[]): boolean {
 }
 
 export default function App() {
-    const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
+  const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
   const useApi = apiEnabled();
   
   const [apiError, setApiError] = useState("");
@@ -333,6 +333,8 @@ export default function App() {
   const [emotionCtx, setEmotionCtx] = useState<EmotionContext>(null);
   const [emotionTurn, setEmotionTurn] = useState<number | undefined>(undefined);
   const [turnCount, setTurnCount] = useState(0);
+  const [entered, setEntered] = useState(false);          // đã qua màn chào chưa
+  const guestAnswers = useRef<SurveyAnswers | null>(null); // kết quả khách, chỉ trong phiên
 
   const [pref, setPref] = useState<UserPreference>(DEFAULT_PREFERENCE);
   const [surveyStage, setSurveyStage] = useState<"q1" | "q2" | "q3" | null>(null);
@@ -340,7 +342,7 @@ export default function App() {
     q1: "any",
     q2: null,
   });
-  const askedFor = useRef<string | null>(null);
+  // const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
     // true = lần tìm trước đã ra danh sách -> tin nhắn kế tiếp là một lần tìm mới
@@ -615,30 +617,32 @@ setPlaces(detailedPlaces);
 
  
   useEffect(() => {
+    if (!user || !useApi) return;
     let cancelled = false;
-    const key = user?.id ?? "guest";
-    const autoAsk = () => {
-      if (askedFor.current === key) return;
-      if (isSurveySkipped(key)) return
-      askedFor.current = key;
-      startSurvey(true);
-    };
     (async () => {
-      if (user && useApi) {
+      // Khách vừa khảo sát trước khi đăng nhập -> gắn vào tài khoản này
+      const pending = guestAnswers.current;
+      if (pending) {
         try {
-          const p = await fetchPreferenceApi();
-          if (cancelled) return;
-          setPref(p);
-          if (!p.survey_done) autoAsk();
-        } catch { /* token hết hạn */ }
-      } else {
-        const g = getGuestPref();
-        setPref(g ?? DEFAULT_PREFERENCE);
-        if (!g) autoAsk();
+          const p = await saveSurveyApi(pending);
+          guestAnswers.current = null;
+          if (!cancelled) setPref(p);
+          return;
+        } catch {
+          /* lưu lỗi thì rơi xuống: đọc khảo sát đã có của tài khoản */
+        }
+      }
+      try {
+        const p = await fetchPreferenceApi();
+        if (cancelled) return;
+        setPref(p);
+        if (!p.survey_done) startSurvey(true); // tài khoản mới chưa khảo sát
+      } catch {
+        /* token hết hạn */
       }
     })();
     return () => { cancelled = true; };
-  }, [user, useApi]);
+  }, [user?.id, useApi]);
 
   const savedPlaces: SavedPlace[] = useApi
     ? savedApi.map((p) => ({ ...p, campus: p.campus as CampusId }))
@@ -682,6 +686,16 @@ setPlaces(detailedPlaces);
     } else {
       setHistory(addHistory(user.id, { ...search, query }));
     }
+  }
+
+  function doLogout() {
+  if (useApi) logoutApi();
+  else signOut();
+  setUser(null);
+  setPref(DEFAULT_PREFERENCE);
+  guestAnswers.current = null;
+  startNewChat();
+  setEntered(false);
   }
 
   function applyIntent(next: Intent) {
@@ -1045,7 +1059,7 @@ setPlaces(detailedPlaces);
       p = await saveSurveyApi(a);                     // server tính + lưu MySQL
     } else {
       p = preferenceFromChoices(a);                   // khách: không gọi API
-      setGuestPref(p);
+      guestAnswers.current = a;                     // đã lưu xong, không cần giữ nữa
     }
     setPref(p);
     return p;
@@ -1121,7 +1135,6 @@ setPlaces(detailedPlaces);
   function skipSurvey(label: string) {
     setSurveyStage(null);
     setSurveyAns({ q1: "any", q2: null });
-    setSurveySkipped(user?.id ?? "guest"); // tải lại trang không hỏi lại
     setTurns((t) => [...t, { role: "user", text: label }]);
     if (pendingRandom.current) {
       pendingRandom.current = false;
@@ -1181,7 +1194,8 @@ setPlaces(detailedPlaces);
         ...t,
         {
           role: "bot",
-          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé.",
+          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé." +
+                (user ? "" : "\n\nĐăng nhập để lưu kết quả khảo sát cho các lần sau nhé!"),
         },
       ]);
     } catch (e) {
@@ -1310,6 +1324,30 @@ setPlaces(detailedPlaces);
       setContribBusy(false);
     }
   }
+
+  function WelcomeGate({ onLogin, onSurvey }: { onLogin: () => void; onSurvey: () => void }) {
+    return (
+      <div className="sv-overlay" role="dialog" aria-modal="true">
+        <div className="sv-card">
+          <h3>Chào mừng đến HCMUS Ăn Gì!</h3>
+          <p className="sv-intro">
+            Làm một bài khảo sát ngắn để mình tìm quán hợp với bạn nhất. Bạn muốn bắt đầu thế nào?
+          </p>
+          <button type="button" className="sv-opt" onClick={onLogin}>
+            <strong>Đăng nhập</strong>
+            <br />
+            <span className="muted">Kết quả khảo sát được lưu cho các lần sau</span>
+          </button>
+          <button type="button" className="sv-opt" onClick={onSurvey}>
+            <strong>Khảo sát ngay</strong>
+            <br />
+            <span className="muted">Không cần tài khoản. Đăng nhập sau để lưu kết quả</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const safeActiveInfo: ApiPlaceInfo = useMemo(
     () => ({
       ...activeInfo,
@@ -1326,11 +1364,23 @@ setPlaces(detailedPlaces);
         onBack={() => setPage("home")}
         onDone={(u) => {
           setUser(u);
+          setEntered(true);
           setPage("home");
         }}
       />
     );
     }
+  if (!entered && !user) {
+    return (
+      <WelcomeGate
+        onLogin={() => setPage("login")}
+        onSurvey={() => {
+          setEntered(true);
+          startSurvey(true);
+        }}
+      />
+    );
+  }
     if (screen === "profile" && user) {
         return (
             <ProfilePage
@@ -1372,9 +1422,7 @@ setPlaces(detailedPlaces);
             onSend={(t) => void sendChat(t)}
             onLogin={() => setPage("login")}
             onLogout={() => {
-              if (useApi) logoutApi();
-              else signOut();
-              setUser(null);
+              doLogout
             }}
             onNavigate={(to: NavTarget) => {
               if (to === "chat") return;
@@ -1424,9 +1472,7 @@ setPlaces(detailedPlaces);
                 className="chip"
                 type="button"
                 onClick={() => {
-                  if (useApi) logoutApi();
-                  else signOut();
-                  setUser(null);
+                  doLogout
                 }}
               >
                 Đăng xuất
@@ -2255,7 +2301,7 @@ function LoginPage({
     <main className="login-page">
       <div className="login-card">
         <button type="button" className="chip" onClick={onBack}>
-          ← Về bản đồ
+          ← Về trang chính
         </button>
         <h1 className="title">HCMUS Ăn Gì</h1>
         <p className="muted">
