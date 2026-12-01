@@ -161,6 +161,12 @@ export function ChatHome({
                                       </button>
                                   </li>
                                   <li role="none">
+                                      <button type="button" role="menuitem"
+                                          onClick={() => { setAccOpen(false); onSurvey(); }}>
+                                          Khảo sát
+                                      </button>
+                                  </li>
+                                  <li role="none">
                                       <button type="button" role="menuitem" className="danger"
                                           onClick={() => { setAccOpen(false); onLogout(); }}>
                                           Đăng xuất
@@ -192,10 +198,13 @@ export function ChatHome({
                 <ul className="hx-menu">
                     <li><button type="button" onClick={() => go("chat")}><MessageCircle size={18} /> Trò chuyện</button></li>
                     <li><button type="button" onClick={() => go("list")}><Search size={18} /> Quán &amp; bản đồ</button></li>
-                    <li><button type="button" onClick={() => go("contribute")}><PlusCircle size={18} /> Đóng góp</button></li>
-                    {!userName && (
-                       <li><button type="button" onClick={() => go("me")}><UserIcon size={18} /> Của tôi</button></li>)}
-                       <li><button type="button" onClick={() => { setOpen(false); onSurvey(); }}><ClipboardList size={18} /> Khảo sát</button></li>
+                          <li><button type="button" onClick={() => go("contribute")}><PlusCircle size={18} /> Đóng góp</button></li>
+                          {!userName && (
+                              <>
+                                  <li><button type="button" onClick={() => go("me")}><UserIcon size={18} /> Của tôi</button></li>
+                                  <li><button type="button" onClick={() => { setOpen(false); onSurvey(); }}><ClipboardList size={18} /> Khảo sát</button></li>
+                              </>
+                          )}
                </ul>
              )}
         </nav>
