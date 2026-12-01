@@ -106,6 +106,7 @@ import { onAuthStateChanged } from "firebase/auth";
 type SavedPlace = Place & { dishes: ApiDish[]; menu_meta?: ApiMenuMeta | null };
 type MenuFile = { file: File; url: string };
 type ScanMeta = { phone: string; hours: string; notes: string };
+const EMPTY_META: ScanMeta = { phone: "", hours: "", notes: "" };
 type SortKey = "near" | "price_asc" | "price_desc";
 
 /** Bỏ dấu tiếng Việt + chữ thường để so khớp tìm kiếm ("pho" khớp "Phở"). */
@@ -321,6 +322,7 @@ export default function App() {
   const [contribMsg, setContribMsg] = useState("");
   const [contribBusy, setContribBusy] = useState(false);
   const [scannedDishes, setScannedDishes] = useState<ScannedDish[]>([]);
+  const [menuMode, setMenuMode] = useState<"scan" | "manual">("scan");
   const [scanBusy, setScanBusy] = useState(false);
   const [menuFiles, setMenuFiles] = useState<MenuFile[]>([]);
   const [scanMeta, setScanMeta] = useState<ScanMeta | null>(null);
@@ -1211,6 +1213,13 @@ setPlaces(detailedPlaces);
     const pos = defaultLatLng(campus, contribOffsetM);
     try {
       if (useApi) {
+        const menuMeta = scanMeta
+          ? {
+            phone: scanMeta.phone.trim() || undefined,
+             hours: menuMode === "scan" ? scanMeta.hours.trim() || undefined : undefined,
+            notes: scanMeta.notes.trim() || undefined,
+          }
+          : undefined;
         // Không gửi lat/lng: server tự định vị theo địa chỉ (OpenStreetMap)
         const payload = {
           name: contribName.trim(),
@@ -1222,12 +1231,14 @@ setPlaces(detailedPlaces);
           address: contribAddress.trim(),
           hours: contribHours.trim(),
           note: contribNote.trim() || undefined,
+          menu_meta: menuMeta,
         };
+        const dishesToSend = scannedDishes.filter((d) => d.name.trim())
         if (scannedDishes.length > 0) {
           const res = await contributeWithMenu({
             ...payload,
             dishes: scannedDishes.map((d) => ({
-              name: d.name,
+              name: d.name.trim(),
               price: d.price,
               category: d.category ?? undefined,
               note: d.note ?? undefined,
@@ -1385,10 +1396,6 @@ setPlaces(detailedPlaces);
             onBack={() => setScreen("chat")}
             onSwitch={setPlaceMode}
             loc={userLoc}
-            onBigMap={() => {
-              setTab("list");
-              setScreen("classic");
-            }}
           />
         )}
       </>
@@ -1408,7 +1415,7 @@ setPlaces(detailedPlaces);
           </button>
           <button type="button" className="chip" title="Tải lại quán" onClick={reloadPlaces}>
             <RefreshCw size={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
-            {useApi ? "Tải từ MySQL" : "Tải quán mới"}
+            Tải quán mới
           </button>
           {user ? (
             <>
@@ -1718,95 +1725,143 @@ setPlaces(detailedPlaces);
                 </label>
 
                 <div className="menu-scan-box">
-                  <strong>Ảnh menu</strong>
-                  <p className="muted">
-                    Menu nhiều trang? Chọn nhiều ảnh một lúc hoặc bấm chọn thêm nhiều lần (tối đa
-                    10 ảnh).
-                  </p>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    disabled={!user || !useApi || scanBusy || menuFiles.length >= 10}
-                    onChange={(e) => {
-                      const list = Array.from(e.target.files ?? []);
-                      e.target.value = "";
-                      if (list.length) void addMenuFiles(list);
-                    }}
-                  />
-                  {menuFiles.length > 0 && (
-                    <div className="thumbs">
-                      {menuFiles.map((m, i) => (
-                        <div key={m.url} className="thumb">
-                          <img src={m.url} alt={`Trang ${i + 1}`} />
-                          <span>Trang {i + 1}</span>
-                          <button
-                            type="button"
-                            className="chip"
-                            disabled={scanBusy}
-                            onClick={() => removeMenuFile(i)}
-                          >
-                            Xóa
-                          </button>
-                        </div>
-                      ))}
+                  <strong>Menu quán</strong>
+
+                  {useApi && (
+                    <div className="row wrap">
+                      <button
+                        type="button"
+                        className={menuMode === "scan" ? "chip is-on" : "chip"}
+                        onClick={() => setMenuMode("scan")}
+                      >
+                        Quét ảnh menu
+                      </button>
+                      <button
+                        type="button"
+                        className={menuMode === "manual" ? "chip is-on" : "chip"}
+                        onClick={() => setMenuMode("manual")}
+                      >
+                        Nhập thủ công / không có menu
+                      </button>
                     </div>
                   )}
-                  {menuFiles.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={scanBusy || !user || !useApi}
-                      onClick={() => void runScan()}
-                    >
-                      {scanBusy ? "Đang đọc menu…" : `Đọc menu (${menuFiles.length} ảnh)`}
-                    </button>
+
+                  {/* ---------- 1. Chế độ quét ảnh ---------- */}
+                  {menuMode === "scan" && (
+                    <>
+                      <p className="muted">
+                        Menu nhiều trang? Chọn nhiều ảnh một lúc hoặc bấm chọn thêm nhiều lần (tối đa 10 ảnh).
+                      </p>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={!user || !useApi || scanBusy || menuFiles.length >= 10}
+                        onChange={(e) => {
+                          const list = Array.from(e.target.files ?? []);
+                          e.target.value = "";
+                          if (list.length) void addMenuFiles(list);
+                        }}
+                      />
+                      {menuFiles.length > 0 && (
+                        <div className="thumbs">
+                          {menuFiles.map((m, i) => (
+                            <div key={m.url} className="thumb">
+                              <img src={m.url} alt={`Trang ${i + 1}`} />
+                              <span>Trang {i + 1}</span>
+                              <button
+                                type="button"
+                                className="chip"
+                                disabled={scanBusy}
+                                onClick={() => removeMenuFile(i)}
+                              >
+                                Xóa
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {menuFiles.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={scanBusy || !user || !useApi}
+                          onClick={() => void runScan()}
+                        >
+                          {scanBusy ? "Đang đọc menu…" : `Đọc menu (${menuFiles.length} ảnh)`}
+                        </button>
+                      )}
+                      {scanBusy && <p className="muted">Đang đọc ảnh, có thể mất vài chục giây…</p>}
+                    </>
                   )}
-                  {scanBusy && (
-                    <p className="muted">Đang đọc ảnh, có thể mất vài chục giây…</p>
-                  )}
-                  {scanMeta && (
+
+                  {/* ---------- 2. SĐT / ghi chú (dùng chung, nằm NGOÀI fragment quét) ---------- */}
+                  {(scanMeta || menuMode === "manual") && (
                     <div className="stack">
-                      <p className="muted">Thông tin đọc được (có thể sửa):</p>
+                      <p className="muted">
+                        {menuMode === "scan"
+                          ? "Thông tin đọc được (có thể sửa):"
+                          : "Thông tin thêm của quán (tùy chọn):"}
+                      </p>
                       <input
                         className="field"
                         placeholder="Số điện thoại"
-                        value={scanMeta.phone}
-                        onChange={(e) => setScanMeta({ ...scanMeta, phone: e.target.value })}
+                        value={(scanMeta ?? EMPTY_META).phone}
+                        onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), phone: e.target.value })}
                       />
-                      <input
-                        className="field"
-                        placeholder="Giờ mở ghi trên menu"
-                        value={scanMeta.hours}
-                        onChange={(e) => setScanMeta({ ...scanMeta, hours: e.target.value })}
-                      />
+                      {menuMode === "scan" && (
+                        <input
+                          className="field"
+                          placeholder="Giờ mở ghi trên menu"
+                          value={(scanMeta ?? EMPTY_META).hours}
+                          onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), hours: e.target.value })}
+                        />
+                      )}
                       <textarea
                         className="field"
                         rows={2}
                         placeholder="Ghi chú của quán (freeship, phụ thu…)"
-                        value={scanMeta.notes}
-                        onChange={(e) => setScanMeta({ ...scanMeta, notes: e.target.value })}
+                        value={(scanMeta ?? EMPTY_META).notes}
+                        onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), notes: e.target.value })}
                       />
                     </div>
                   )}
 
-                  {scannedDishes.length > 0 && (
+                  {/* ---------- 3. Gợi ý khi nhập thủ công mà chưa có món ---------- */}
+                  {menuMode === "manual" && scannedDishes.length === 0 && (
+                    <p className="muted">
+                      Quán không có menu? Bạn có thể bỏ trống, quán vẫn được lưu (nhớ nhập khoảng giá ở trên).
+                      Hoặc bấm "+ Thêm món" để tự nhập từng món.
+                    </p>
+                  )}
+
+                  {/* ---------- 4. Danh sách món (dùng chung cho quét và thủ công) ---------- */}
+                  {(scannedDishes.length > 0 || menuMode === "manual") && (
                     <div className="dish-list">
-                      <p className="hx-legend">
-                        <b>Đã đọc {scannedDishes.length} món.</b> Mỗi món gồm{" "}
-                        <b>Tên món</b>, <b>Loại</b> (nhóm trên menu, ví dụ Cơm, Nước uống,
-                        Topping) và <b>Giá (đ)</b>. Giá ghi theo nghìn đồng trên menu (ví dụ
-                        "35") được hiểu là 35.000đ. Ô viền cam là món AI chưa đọc được giá, bạn
-                        hãy nhập lại. <b>Thành phần</b> là tùy chọn, chỉ nhập nếu bạn biết; dùng
-                        để lọc dị ứng, nên hãy nhập thật chính xác. Khoảng giá của quán tự tính từ
-                        các món này.
-                      </p>
+                      {scannedDishes.length > 0 && (
+                        <p className="hx-legend">
+                          {menuMode === "scan" ? (
+                            <b>Đã đọc {scannedDishes.length} món.</b>
+                          ) : (
+                            <b>{scannedDishes.length} món.</b>
+                          )}{" "}
+                          Mỗi món gồm <b>Tên món</b>, <b>Loại</b> (nhóm trên menu, ví dụ Cơm, Nước uống,
+                          Topping) và <b>Giá (đ)</b>.
+                          {menuMode === "scan" && (
+                            <>
+                              {" "}Giá ghi theo nghìn đồng trên menu (ví dụ "35") được hiểu là 35.000đ. Ô viền
+                              cam là món AI chưa đọc được giá, bạn hãy nhập lại.
+                            </>
+                          )}{" "}
+                          <b>Thành phần</b> là tùy chọn, chỉ nhập nếu bạn biết; dùng để lọc dị ứng, nên hãy
+                          nhập thật chính xác (nếu bỏ trống, hệ thống sẽ tự suy luận). Khoảng giá của quán tự
+                          tính từ các món này nếu bạn để trống ở trên.
+                        </p>
+                      )}
 
                       {scannedDishes.map((d, i) => {
                         const patch = (p: Partial<ScannedDish>) =>
-                          setScannedDishes((prev) =>
-                            prev.map((x, j) => (j === i ? { ...x, ...p } : x)),
-                          );
+                          setScannedDishes((prev) => prev.map((x, j) => (j === i ? { ...x, ...p } : x)));
                         return (
                           <div key={i} className="hx-dish-card">
                             <div className="hx-dish-grid">
@@ -1837,18 +1892,14 @@ setPlaces(detailedPlaces);
                                   placeholder="35000"
                                   value={d.price ?? ""}
                                   onChange={(e) =>
-                                    patch({
-                                      price: e.target.value === "" ? null : Number(e.target.value),
-                                    })
+                                    patch({ price: e.target.value === "" ? null : Number(e.target.value) })
                                   }
                                 />
                               </label>
                               <button
                                 type="button"
                                 className="chip"
-                                onClick={() =>
-                                  setScannedDishes((prev) => prev.filter((_, j) => j !== i))
-                                }
+                                onClick={() => setScannedDishes((prev) => prev.filter((_, j) => j !== i))}
                               >
                                 Xóa
                               </button>
@@ -1880,9 +1931,7 @@ setPlaces(detailedPlaces);
                       <button
                         type="button"
                         className="chip"
-                        onClick={() =>
-                          setScannedDishes((prev) => [...prev, { name: "", price: null }])
-                        }
+                        onClick={() => setScannedDishes((prev) => [...prev, { name: "", price: null }])}
                       >
                         + Thêm món
                       </button>
@@ -1916,7 +1965,7 @@ setPlaces(detailedPlaces);
                 <>
                   <p className="muted">
                     Đăng nhập để lưu quán và lịch sử
-                    {useApi ? " trên MySQL." : " (localStorage)."}
+                    {useApi ? "" : " (localStorage)."}
                   </p>
                   <button className="btn-primary" type="button" onClick={() => setPage("login")}>
                     Đăng nhập / đăng ký
