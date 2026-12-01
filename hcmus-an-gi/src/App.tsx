@@ -1105,7 +1105,9 @@ setPlaces(detailedPlaces);
     text: ASK_ALLERGY,
     choices: [NAV.back, NAV.skip],
   });
-
+    const surveyRedoHint = user
+        ? "bấm vào ảnh đại diện ở góc phải trên cùng → Khảo sát"
+        : "menu ☰ bên trái → Khảo sát";
   function startSurvey(first: boolean, customIntro?: string) {
     pendingRandom.current = false; // khảo sát mở từ menu / lần đầu thì không tự random
     setSurveyStage("q1");
@@ -1142,10 +1144,10 @@ setPlaces(detailedPlaces);
       suggestRandom({ pref, reset: true, echo: false });
       return;
     }
-    setTurns((t) => [
-      ...t,
-      { role: "bot", text: "Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (menu ☰ → Khảo sát)." },
-    ]);
+      setTurns((t) => [
+          ...t,
+          { role: "bot", text: `Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (${surveyRedoHint}).` },
+      ]);
   }
 
   function pickChoice(value: string, label: string) {
