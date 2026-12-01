@@ -460,6 +460,16 @@ def fetch_menu(cur, place_ids):
             )
     except Exception:
         pass
+    try:
+    cur.execute(
+        f"SELECT id, phone, menu_notes FROM places WHERE id IN ({fmt})",
+        list(place_ids),
+    )
+    for r in cur.fetchall():
+        if r["phone"] or r["menu_notes"]:
+            meta[r["id"]] = {"phone": r["phone"], "hours": None, "notes": r["menu_notes"]}
+    except Exception:
+        pass
     # Phone and free-form menu metadata are not part of the canonical schema.
     return dishes, meta
 
@@ -1227,6 +1237,11 @@ def chat(body: ChatBody):
         "blocked_by_guardrail": False,
     }
 
+class MenuMetaIn(BaseModel):
+    phone: Optional[str] = Field(default=None, max_length=60)
+    hours: Optional[str] = Field(default=None, max_length=255)
+    notes: Optional[str] = None
+
 class ContributeIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     campus: str
@@ -1239,6 +1254,7 @@ class ContributeIn(BaseModel):
     address: str = Field(min_length=2)
     hours: str = Field(default="", max_length=255)
     note: Optional[str] = None
+    menu_meta: Optional[MenuMetaIn] = None
 
 
 @app.post("/places/contribute")
@@ -1289,12 +1305,16 @@ def contribute_place(
                 address = f"{address} | {note}"
             address = address[:255]
 
+            mm = body.menu_meta
+            phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
+            menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
             cur.execute(
                 """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text, phone, menu_notes)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (name, body.campus, lat, lng, price_min, price_max,
-                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None),
+                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None,
+                 phone, menu_notes),
             )
             conn.commit()
             new_id = cur.lastrowid
@@ -1371,12 +1391,6 @@ class DishIn(BaseModel):
     ingredients: list[str] = Field(default_factory=list)
 
 
-class MenuMetaIn(BaseModel):
-    phone: Optional[str] = Field(default=None, max_length=60)
-    hours: Optional[str] = Field(default=None, max_length=255)
-    notes: Optional[str] = None
-
-
 class ContributeWithMenuIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     campus: str
@@ -1439,6 +1453,9 @@ def contribute_with_menu(
             if note:
                 address = f"{address} | {note}"
             address = address[:255]
+            nm = body.menu_data
+            phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
+            menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
 
             cur.execute(
                 """INSERT INTO places
