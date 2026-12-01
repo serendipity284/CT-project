@@ -461,13 +461,13 @@ def fetch_menu(cur, place_ids):
     except Exception:
         pass
     try:
-    cur.execute(
-        f"SELECT id, phone, menu_notes FROM places WHERE id IN ({fmt})",
-        list(place_ids),
-    )
-    for r in cur.fetchall():
-        if r["phone"] or r["menu_notes"]:
-            meta[r["id"]] = {"phone": r["phone"], "hours": None, "notes": r["menu_notes"]}
+        cur.execute(
+            f"SELECT id, phone, menu_notes FROM places WHERE id IN ({fmt})",
+            list(place_ids),
+        )
+        for r in cur.fetchall():
+            if r["phone"] or r["menu_notes"]:
+                meta[r["id"]] = {"phone": r["phone"], "hours": None, "notes": r["menu_notes"]}
     except Exception:
         pass
     # Phone and free-form menu metadata are not part of the canonical schema.
