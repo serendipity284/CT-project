@@ -1091,7 +1091,9 @@ setPlaces(detailedPlaces);
     text: ASK_ALLERGY,
     choices: [NAV.back, NAV.skip],
   });
-
+    const surveyRedoHint = user
+        ? "bấm vào ảnh đại diện ở góc phải trên cùng → Khảo sát"
+        : "menu ☰ bên trái → Khảo sát";
   function startSurvey(first: boolean, customIntro?: string) {
     pendingRandom.current = false; // khảo sát mở từ menu / lần đầu thì không tự random
     setSurveyStage("q1");
@@ -1129,10 +1131,10 @@ setPlaces(detailedPlaces);
       suggestRandom({ pref, reset: true, echo: false });
       return;
     }
-    setTurns((t) => [
-      ...t,
-      { role: "bot", text: "Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (menu ☰ → Khảo sát)." },
-    ]);
+      setTurns((t) => [
+          ...t,
+          { role: "bot", text: `Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (${surveyRedoHint}).` },
+      ]);
   }
 
   function pickChoice(value: string, label: string) {
@@ -1177,13 +1179,13 @@ setPlaces(detailedPlaces);
         suggestRandom({ pref: newPref, reset: true, echo: false });
         return;
       }
-      setTurns((t) => [
-        ...t,
-        {
-          role: "bot",
-          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé.",
-        },
-      ]);
+        setTurns((t) => [
+            ...t,
+            {
+                role: "bot",
+                text: `Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Muốn đổi cách mình gợi ý quán thì bạn có thể làm lại khảo sát (${surveyRedoHint}), hoặc nói thẳng với mình trong khung chat nhé.`,
+            },
+        ]);
     } catch (e) {
       setTurns((t) => [
         ...t,
