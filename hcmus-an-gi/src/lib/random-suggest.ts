@@ -68,17 +68,22 @@ function sortByPreference(
     ratings: Ratings,
     pref: UserPreference,
 ): Suggestion[] {
+    const byScore = (a: Suggestion, b: Suggestion) => b.score - a.score;
     const num = (a: number, b: number) => (a === b ? 0 : a - b);
+
+    const ws = [pref.w_price, pref.w_distance, pref.w_quality];
+    // No clear priority: order by overall score instead of leaving the draw order
+    if (!pref.survey_done || Math.max(...ws) - Math.min(...ws) < 1e-6) {
+        return [...list].sort(byScore);
+    }
+
+    const mid = (p: Place) => (p.price_max > 0 ? (p.price_min + p.price_max) / 2 : Infinity);
 
     const criteria = [
         {
             w: pref.w_price,
-            cmp: (a: Suggestion, b: Suggestion) => {
-                const pa = a.place.price_max > 0 ? a.place.price_min : Infinity;
-                const pb = b.place.price_max > 0 ? b.place.price_min : Infinity;
-                if (pa === Infinity || pb === Infinity) return num(pa === Infinity ? 1 : 0, pb === Infinity ? 1 : 0);
-                return PRICE_CHEAP_FIRST ? num(pa, pb) : num(pb, pa);
-            },
+            cmp: (a: Suggestion, b: Suggestion) =>
+                PRICE_CHEAP_FIRST ? num(mid(a.place), mid(b.place)) : num(mid(b.place), mid(a.place)),
         },
         {
             w: pref.w_distance,
@@ -95,17 +100,13 @@ function sortByPreference(
         },
     ];
 
-    const ws = criteria.map((c) => c.w);
-    if (Math.max(...ws) - Math.min(...ws) < 1e-6) return list; // không có ưu tiên rõ ràng
-
-    // sort ổn định: trọng số lớn trước; trọng số bằng nhau giữ thứ tự price -> distance -> quality
     const ordered = [...criteria].sort((a, b) => b.w - a.w);
     return [...list].sort((a, b) => {
         for (const c of ordered) {
             const d = c.cmp(a, b);
             if (d) return d;
         }
-        return 0;
+        return byScore(a, b); // tie-break by overall score
     });
 }
 export function suggestRandomPlaces(
@@ -116,7 +117,7 @@ export function suggestRandomPlaces(
   radiusM: number,
   excludeIds: number[] = [],
   count = 5,
-  T = 0.15,
+  T = 0.08,
   rng = Math.random,
 ): Suggestion[] {
   const scored = scoreCandidates(candidates, ratings, pref, origin, radiusM);
@@ -126,7 +127,8 @@ export function suggestRandomPlaces(
   const fresh = scored.filter((s) => !excluded.has(s.place_id));
   const seen = scored.filter((s) => excluded.has(s.place_id));
 
-  const out: Suggestion[] = [];
+    const out: Suggestion[] = [];
+    const POOL = count * 3;
   // Rút lần lượt từ `pool` cho tới khi đủ `count` hoặc hết quán
   const drawFrom = (pool: typeof scored) => {
     const rest = [...pool];
@@ -138,8 +140,9 @@ export function suggestRandomPlaces(
       out.push({ place, score: chosen.score, prob: probs[i], reason: explain(pref, chosen) });
     }
   };
-  drawFrom(fresh);
-  if (out.length < count) drawFrom(seen); // hết quán mới -> bù từ quán cũ
+    drawFrom(fresh.slice(0, POOL));
+    if (out.length < count) drawFrom(fresh.slice(POOL));   // not enough good ones -> fill from the rest
+    if (out.length < count) drawFrom(seen);
 
     return sortByPreference(out, ratings, pref);
 }

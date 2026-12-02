@@ -160,14 +160,15 @@ export function hardFilterAndRank(
   const wQual = preference.w_quality / totalW;
   const wFresh = preference.w_freshness / totalW;
 
-  const prices = candidates.map((c) =>
-    c.matched_dishes.length
-      ? c.matched_dishes.reduce((s, d) => s + d.price, 0) / c.matched_dishes.length
-      : (c.price_min + c.price_max) / 2,
-  );
-  const minP = Math.min(...prices);
-  const maxP = Math.max(...prices);
-  const rangeP = Math.max(maxP - minP, 1);
+    const prices = candidates.map((c) =>
+        c.matched_dishes.length
+            ? c.matched_dishes.reduce((s, d) => s + d.price, 0) / c.matched_dishes.length
+            : (c.price_min + c.price_max) / 2,
+    );
+    const known = prices.filter((p) => p > 0);
+    const minP = known.length ? Math.min(...known) : 0;
+    const maxP = known.length ? Math.max(...known) : 0;
+    const rangeP = Math.max(maxP - minP, 1);
 
   const dists = candidates.map((c) => c.distance_m);
   const minD = Math.min(...dists);
@@ -178,7 +179,7 @@ export function hardFilterAndRank(
     const c = candidates[i];
     const bayes = bayesian(c.rating_avg, c.rating_count);
     c.s_feedback = Math.max(0, Math.min(1, (bayes - 1) / 4));
-    c.s_price = 1 - (prices[i] - minP) / rangeP;
+      c.s_price = prices[i] > 0 ? 1 - (prices[i] - minP) / rangeP : 0.5;
     c.s_distance = 1 - (c.distance_m - minD) / rangeD;
     if (c.distance_m > maxRadiusM) c.s_distance *= 0.3;
     c.s_freshness = freshness((places.find((x) => x.id === c.place_id) as any)?.updated_at);
