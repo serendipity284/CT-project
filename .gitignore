@@ -1,1 +1,3 @@
-echo ".vs/" >> .gitignore
+node_modules/
+.vs/
+.vs/
