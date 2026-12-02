@@ -1424,7 +1424,7 @@ setPlaces(detailedPlaces);
             onSend={(t) => void sendChat(t)}
             onLogin={() => setPage("login")}
             onLogout={() => {
-              doLogout
+                doLogout();
             }}
             onNavigate={(to: NavTarget) => {
               if (to === "chat") return;
@@ -1474,7 +1474,7 @@ setPlaces(detailedPlaces);
                 className="chip"
                 type="button"
                 onClick={() => {
-                  doLogout
+                    doLogout();
                 }}
               >
                 Đăng xuất

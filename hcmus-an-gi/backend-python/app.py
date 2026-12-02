@@ -639,9 +639,10 @@ def google_reviews(place_id: int):
 @app.post("/auth/firebase")
 def firebase_login(body: FirebaseIn):
     try:
-        d = fb_auth.verify_id_token(body.id_token)
-    except Exception:
-        raise HTTPException(401, "Token Firebase không hợp lệ")
+        d = fb_auth.verify_id_token(body.id_token, clock_skew_seconds=10)
+    except Exception as e:
+            print("[FIREBASE VERIFY ERROR]", type(e).__name__, e)
+            raise HTTPException(401, "Token Firebase không hợp lệ")
     uid, email = d["uid"], (d.get("email") or "").lower()
     name = d.get("name") or email.split("@")[0]
     ev = bool(d.get("email_verified"))
