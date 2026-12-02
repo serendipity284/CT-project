@@ -303,6 +303,7 @@ export default function App() {
   // "chat" = giao diện chat mới (mặc định); "classic" = giao diện danh sách + bản đồ cũ
   const [screen, setScreen] = useState<"chat" | "place" | "classic" | "profile">("chat");
   const [placeMode, setPlaceMode] = useState<PlaceMode>("detail");
+  const [placeReturn, setPlaceReturn] = useState<"chat" | "classic">("chat");
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [routeMeta, setRouteMeta] = useState<{ distanceM: number; durationSec: number } | null>(
     null,
@@ -450,7 +451,9 @@ setPlaces(detailedPlaces);
   useEffect(() => {
     void loadFromApi();
   }, [loadFromApi]);
-  const browsingDirectory = screen === "classic" && tab === "list";
+  const browsingDirectory =
+        (screen === "classic" || (screen === "place" && placeReturn === "classic")) &&
+        tab === "list";
   const searchText = browsingDirectory ? directoryQuery : query;
   const allAllergies = useMemo(() => {
   const fromSurvey = (pref.allergies ?? [])
@@ -1412,7 +1415,8 @@ setPlaces(detailedPlaces);
             ratings={ratings}
             onOpenPlace={(id, mode) => {
               setActiveId(id);
-              setPlaceMode(mode);
+                setPlaceMode(mode);
+                setPlaceReturn("chat");
                 setScreen("place");
                     }}
                     onSuggest={startRandomFlow}
@@ -1443,7 +1447,7 @@ setPlaces(detailedPlaces);
             reviews={activeReviews}
             info={<PlaceInfoText place={active} info={safeActiveInfo} />}
             route={{ coords: routeCoords, meta: routeMeta, loading: routeLoading, error: routeError }}
-            onBack={() => setScreen("chat")}
+            onBack={() => setScreen(placeReturn === "classic" ? "classic" : "chat")}
             onSwitch={setPlaceMode}
             loc={userLoc}
           />
@@ -1558,15 +1562,20 @@ setPlaces(detailedPlaces);
                           ? "ds-place-card is-on"
                           : "ds-place-card"
                       }
-                     onClick={() => {
-                        setActiveId(p.id);
-                        setTimeout(() => {
-                          document.getElementById("place-detail-box")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                        }, 50);
-                      }}
+                      onClick={() => {
+                          setActiveId(p.id);
+                          setPlaceMode("detail");
+                          setPlaceReturn("classic");
+                          setScreen("place");
+                          }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") setActiveId(p.id);
-                      }}
+                         if (e.key === "Enter") {
+                           setActiveId(p.id);
+                           setPlaceMode("detail");
+                           setPlaceReturn("classic");
+                           setScreen("place");
+                              }
+                          }}
                     >
                       {/* Cột trái: Hình + Tên quán + Giá + Sao + Địa chỉ */}
                       <div className="ds-card-left">
