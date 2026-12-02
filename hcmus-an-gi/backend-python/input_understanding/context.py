@@ -12,15 +12,22 @@ UNLIMITED_PATTERNS = {key: re.compile(pattern) for key, pattern in _patterns.ite
 
 
 def merge_limits(result, data):
-    for key, prefix in (("budget", "budget"), ("radius_m", "radius")):
-        unlimited = f"{prefix}_unlimited"
-        defaulted = f"{prefix}_is_default"
-        if data.get(unlimited):
-            result.update({key: None, unlimited: True, defaulted: False})
-        elif data.get(key) is not None:
-            result.update({key: data[key], unlimited: False, defaulted: False})
-        elif result.get(unlimited) or result.get(key) is None or result.get(defaulted):
-            result.update({key: None, unlimited: True, defaulted: False})
+    low, high = data.get("budget_min"), data.get("budget")
+    if data.get("budget_unlimited"):
+        result.update(budget_min=None, budget=None, budget_unlimited=True, budget_is_default=False)
+    elif low is not None or high is not None:
+        result.update(budget_min=low, budget=high, budget_unlimited=False, budget_is_default=False)
+    elif result.get("budget_is_default") or (result.get("budget_min") is None and result.get("budget") is None):
+        result.update(budget_min=None, budget=None, budget_unlimited=True, budget_is_default=False)
+
+    unlimited = "radius_unlimited"
+    defaulted = "radius_is_default"
+    if data.get(unlimited):
+        result.update({"radius_m": None, unlimited: True, defaulted: False})
+    elif data.get("radius_m") is not None:
+        result.update({"radius_m": data["radius_m"], unlimited: False, defaulted: False})
+    elif result.get(unlimited) or result.get("radius_m") is None or result.get(defaulted):
+        result.update({"radius_m": None, unlimited: True, defaulted: False})
 
 
 
@@ -63,6 +70,12 @@ def merge_context(previous: dict, extracted) -> dict:
     for food_key in ("food_name", "place_name", "preference"):
         if data.get(food_key) is not None:
             result[food_key] = data[food_key]
+    # --- Dị ứng / Kiêng kỵ (cộng dồn qua các lượt chat) ---
+    merged_allergies = list(result.get("allergies") or [])
+    for a in data.get("allergies") or []:
+        if a and a not in merged_allergies:
+            merged_allergies.append(a)
+    result["allergies"] = merged_allergies
 
     # --- Keywords: giữ cũ nếu lượt mới không có ---
     if data.get("keywords"):

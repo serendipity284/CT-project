@@ -1,0 +1,69 @@
+diff --git a/hcmus-an-gi/backend-python/app.py b/hcmus-an-gi/backend-python/app.py
+index 4cd7ec2..118900a 100644
+--- a/hcmus-an-gi/backend-python/app.py
++++ b/hcmus-an-gi/backend-python/app.py
+@@ -107,8 +107,8 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+ 
+ 
+ @app.on_event("startup")
+-def ensure_avatar_column():
+-    """Tự thêm cột users.avatar_url nếu DB cũ chưa có."""
++def ensure_user_columns():
++    """Tự thêm các cột còn thiếu trong bảng users nếu DB cũ chưa có."""
+     try:
+         conn = mysql.connector.connect(**MYSQL)
+     except mysql.connector.Error:
+@@ -116,13 +116,27 @@ def ensure_avatar_column():
+     cur = conn.cursor()
+     try:
+         cur.execute(
+-            "SELECT COUNT(*) FROM information_schema.COLUMNS "
+-            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='users' AND COLUMN_NAME='avatar_url'",
++            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
++            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='users'",
+             (MYSQL["database"],),
+         )
+-        if cur.fetchone()[0] == 0:
++        have = {r[0].lower() for r in cur.fetchall()}
++        if not have:  # chưa có bảng users
++            return
++        if "avatar_url" not in have:
+             cur.execute("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(500) NULL AFTER name")
+-            conn.commit()
++        if "firebase_uid" not in have:
++            cur.execute("ALTER TABLE users ADD COLUMN firebase_uid VARCHAR(128) NULL")
++        if "email_verified" not in have:
++            cur.execute("ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 0")
++        cur.execute(
++            "SELECT COUNT(*) FROM information_schema.STATISTICS "
++            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='users' AND COLUMN_NAME='firebase_uid'",
++            (MYSQL["database"],),
++        )
++        if cur.fetchone()[0] == 0:
++            cur.execute("ALTER TABLE users ADD UNIQUE INDEX uq_users_firebase_uid (firebase_uid)")
++        conn.commit()
+     finally:
+         cur.close()
+         conn.close()
+diff --git a/hcmus-an-gi/backend-python/migrations/001_verification.sql b/hcmus-an-gi/backend-python/migrations/001_verification.sql
+index e69de29..788257f 100644
+--- a/hcmus-an-gi/backend-python/migrations/001_verification.sql
++++ b/hcmus-an-gi/backend-python/migrations/001_verification.sql
+@@ -0,0 +1,4 @@
++-- Chạy MỘT lần trên database đang dùng (phpMyAdmin: chọn DB -> tab SQL)
++ALTER TABLE users ADD COLUMN firebase_uid VARCHAR(128) NULL;
++ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 0;
++ALTER TABLE users ADD UNIQUE INDEX uq_users_firebase_uid (firebase_uid);
+diff --git a/hcmus-an-gi/heana_schema.sql b/hcmus-an-gi/heana_schema.sql
+index c8decf8..9572aa1 100644
+--- a/hcmus-an-gi/heana_schema.sql
++++ b/hcmus-an-gi/heana_schema.sql
+@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
+   name          VARCHAR(120) NOT NULL,
+   avatar_url    VARCHAR(500) NULL COMMENT 'NULL = avater mặc định',
+   password_hash VARCHAR(255) NOT NULL,
++  firebase_uid  VARCHAR(128) NULL UNIQUE COMMENT 'NULL = chưa liên kết Firebase',
++  email_verified TINYINT(1) NOT NULL DEFAULT 0,
+   created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+   updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+ ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -19,6 +19,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from typing import Any, Optional
 from pathlib import Path
+from threading import Event, Thread
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -33,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from menu_scan import scan_menu_images
-from services.ingredient_analyzer import analyze_dishes_background
+from services.ingredient_analyzer import analyze_dishes_background, poll_missing_ingredients
 from starlette.concurrency import run_in_threadpool
 from rate_limit import (
     check_contribute_allowed,
@@ -50,12 +51,16 @@ from auth_deps import current_user, verified_user
 from input_understanding.extractor import extract_intent
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
-from input_understanding.normalizer import normalize_budget, normalize_budget_text
+from input_understanding.normalizer import parse_budget_bounds
 from input_understanding.food import slugify_food, extract_search_keywords, fallback_extract_food
 
 import firebase_admin
 from firebase_admin import credentials, auth as fb_auth
 
+from services.ingredient_names import (
+    canonical_allergen_list,
+    find_unverifiable_allergens,
+)
 _sa = (os.getenv("FIREBASE_SERVICE_ACCOUNT") or "").strip().strip('"').strip("'")
 if not firebase_admin._apps:
     if not _sa:
@@ -70,13 +75,8 @@ if not firebase_admin._apps:
 
 load_dotenv()
 
-MYSQL = {
-    "host": os.getenv("MYSQL_HOST", "127.0.0.1"),
-    "port": int(os.getenv("MYSQL_PORT", "3306")),
-    "user": os.getenv("MYSQL_USER", "root"),
-    "password": os.getenv("MYSQL_PASSWORD", ""),
-    "database": os.getenv("MYSQL_DATABASE", "hcmus_an_gi"),
-}
+from db_config import MYSQL
+
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
 def hash_password(password: str) -> str:
     pwd_bytes = password.encode("utf-8")[:72]
@@ -131,6 +131,22 @@ def ensure_avatar_column():
     finally:
         cur.close()
         conn.close()
+
+
+@app.on_event("startup")
+def start_ingredient_scan():
+    stop = Event()
+    worker = Thread(target=poll_missing_ingredients, args=(stop,), daemon=True,
+                    name="ingredient-scan")
+    app.state.ingredient_scan_stop = stop
+    app.state.ingredient_scan_worker = worker
+    worker.start()
+
+
+@app.on_event("shutdown")
+def stop_ingredient_scan():
+    app.state.ingredient_scan_stop.set()
+    app.state.ingredient_scan_worker.join()
 
 
 def _public_user(row: dict) -> dict:
@@ -232,6 +248,29 @@ def reset_avatar(user: dict = Depends(current_user)):
         conn.close()
     _delete_avatar_file(old)
     return {"ok": True, "user": _public_user(row)}
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+@app.patch("/users/me")
+def update_me(body: NameIn, user: dict = Depends(current_user)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Ten khong duoc de trong")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("UPDATE users SET name=%s WHERE id=%s", (name, user["id"]))
+        conn.commit()
+        cur.execute("SELECT id, email, name, avatar_url FROM users WHERE id=%s", (user["id"],))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Khong tim thay tai khoan")
+        return {"ok": True, "user": _public_user(row)}
+    finally:
+        cur.close()
+        conn.close()
 
 # ---------------------------------------------------------------- dinh vi dia chi
 GEO_UA = "hcmus-an-gi/1.0 (student project)"
@@ -421,6 +460,16 @@ def fetch_menu(cur, place_ids):
             )
     except Exception:
         pass
+    try:
+        cur.execute(
+            f"SELECT id, phone, menu_notes FROM places WHERE id IN ({fmt})",
+            list(place_ids),
+        )
+        for r in cur.fetchall():
+            if r["phone"] or r["menu_notes"]:
+                meta[r["id"]] = {"phone": r["phone"], "hours": None, "notes": r["menu_notes"]}
+    except Exception:
+        pass
     # Phone and free-form menu metadata are not part of the canonical schema.
     return dishes, meta
 
@@ -517,7 +566,6 @@ def login(body: LoginIn):
     finally:
         cur.close()
         conn.close()
-
 class FirebaseIn(BaseModel):
     id_token: str
 GOOGLE_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
@@ -868,13 +916,6 @@ def normalize_text(text: str) -> str:
 
     return text
 
-def parse_money(text: str):
-    """Nhan dien ngan sach trong van ban thuong (fallback khi Gemini loi).
-    Dung normalize_budget_text tu normalizer.py de ho tro day du cac dinh dang VND."""
-    return normalize_budget_text(text)
-
-
-
 def parse_radius(text: str):
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(km|m|met)\b", text, re.I)
     if not m:
@@ -887,7 +928,8 @@ def parse_radius(text: str):
 class ChatBody(BaseModel):
     message: str
     campus: Optional[str] = None
-    budget: Optional[int] = None
+    budget: Optional[int] = None  # Upper bound in VND
+    budget_min: Optional[int] = None
     budget_unlimited: bool = False
     budget_is_default: Optional[bool] = False
     radius_m: Optional[int] = None
@@ -898,6 +940,7 @@ class ChatBody(BaseModel):
     preference: Optional[str] = None
     cuisine: Optional[str] = None
     keywords: list[str] = Field(default_factory=list)
+    allergies: list[str] = Field(default_factory=list)  # <-- THÊM DÒNG NÀY
     # Emotion context
     emotion: Optional[dict] = None
     emotion_turn: Optional[int] = None
@@ -976,6 +1019,7 @@ def chat(body: ChatBody):
 
     previous = {
         "campus": body.campus,
+        "budget_min": None if body.budget_is_default else body.budget_min,
         "budget": None if body.budget_is_default else body.budget,
         "budget_unlimited": body.budget_unlimited,
         "budget_is_default": body.budget_is_default or False,
@@ -991,6 +1035,7 @@ def chat(body: ChatBody):
         "emotion": body.emotion,
         "emotion_turn": body.emotion_turn,
         "turn_count": body.turn_count or 0,
+        "allergies": list(body.allergies)
     }
 
     normalized_message = normalize_text(body.message)
@@ -1002,6 +1047,21 @@ def chat(body: ChatBody):
         intent = merge_context(previous, extracted.model_copy(update=unlimited))
 
     except Exception as e:
+        # Fallback nhận diện dị ứng (khi Gemini offline)
+        intent = previous.copy()
+        merged_all = list(intent.get("allergies") or [])
+        for pat in (
+            r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
+            r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+            r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
+            r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
+        ):
+            for m in re.finditer(pat, body.message.lower()):
+                for part in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", m.group(1)):
+                    clean_p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", part).strip()
+                    if 1 <= len(clean_p) <= 30 and clean_p not in merged_all:
+                        merged_all.append(clean_p)
+        intent["allergies"] = merged_all
         print(
             f"[INPUT UNDERSTANDING ERROR] "
             f"{type(e).__name__}: {e}"
@@ -1010,8 +1070,6 @@ def chat(body: ChatBody):
         # Chuyển văn bản về dạng không dấu để Regex dễ nhận diện
 
         # Giữ lại ngữ cảnh trước đó
-        intent = previous.copy()
-
         # Nhận diện địa điểm
         if CAMPUS_Q5.search(normalized_message):
             intent["campus"] = "q5"
@@ -1024,9 +1082,7 @@ def chat(body: ChatBody):
         budget_message = body.message
         if food_res.place_name:
             budget_message = budget_message.replace(food_res.place_name, "", 1)
-        money = parse_money(budget_message)
-        if money is None:
-            money = parse_money(normalize_text(budget_message))
+        low, high = parse_budget_bounds(normalize_text(budget_message))
 
         radius = parse_radius(normalized_message)
 
@@ -1063,8 +1119,40 @@ def chat(body: ChatBody):
             intent["emotion"] = {"category": emo_cat, "confidence": 0.85, "wants_food_suggestion": wants_food}
             intent["emotion_turn"] = turn
 
-        merge_limits(intent, {"budget": money, "radius_m": radius, **unlimited})
+        merge_limits(intent, {"budget_min": low, "budget": high, "radius_m": radius, **unlimited})
 
+    # --- Guardrail kiểm tra chất vi lượng / phụ gia không thể xác minh ---
+    raw_allergies = intent.get("allergies") or []
+    unverifiable = find_unverifiable_allergens(raw_allergies)
+    if unverifiable:
+        bad_list = ", ".join(unverifiable)
+        return {
+            "ready": False,
+            "blocked_by_guardrail": True,
+            "campus": intent.get("campus"),
+            "budget_min": intent.get("budget_min"),
+            "budget": intent.get("budget"),
+            "budget_unlimited": intent.get("budget_unlimited", False),
+            "budget_is_default": intent.get("budget_is_default", False),
+            "radius_m": intent.get("radius_m"),
+            "radius_unlimited": intent.get("radius_unlimited", False),
+            "radius_is_default": intent.get("radius_is_default", False),
+            "food_name": intent.get("food_name"),
+            "place_name": intent.get("place_name"),
+            "preference": intent.get("preference"),
+            "allergies": raw_allergies,
+            "reply": (
+                f"Vì lý do an toàn sức khỏe, HEANA không thể lọc chính xác các chất vi lượng/phụ gia như "
+                f"**{bad_list}** do thực đơn quán ăn bình dân không công bố thành phần hóa học chi tiết. "
+                f"Bạn vui lòng hỏi trực tiếp chủ quán trước khi gọi món nhé!"
+            ),
+            "emotion": intent.get("emotion"),
+            "emotion_turn": intent.get("emotion_turn"),
+            "turn_count": intent.get("turn_count"),
+        }
+
+    normalized_allergies = canonical_allergen_list(raw_allergies)
+    
     # --- Xác định reply ---
     detected_intent = intent.get("intent", "search_food")
     food_display = intent.get("food_name") or ""
@@ -1086,7 +1174,7 @@ def chat(body: ChatBody):
             reply = "Bạn muốn tìm quán ở cơ sở Quận 5 hay Làng Đại học?"
         ready = False
 
-    elif not intent.get("budget") and not intent.get("budget_unlimited"):
+    elif not intent.get("budget_min") and not intent.get("budget") and not intent.get("budget_unlimited"):
         reply = "Ngân sách tối đa mỗi người của bạn là bao nhiêu?"
         ready = False
 
@@ -1105,23 +1193,32 @@ def chat(body: ChatBody):
             details.append(f"khu vực {campus_label}")
         if intent.get("preference"):
             details.append(f"sở thích {intent['preference']}")
-        budget_label = "ngân sách mặc định" if intent.get("budget_is_default") else "ngân sách"
         radius_label = "bán kính mặc định" if intent.get("radius_is_default") else "bán kính"
         if intent.get("budget_unlimited"):
             details.append("không giới hạn giá")
         else:
-            budget_text = f"{intent['budget']:,}".replace(",", ".")
-            details.append(f"{budget_label} {budget_text}đ")
+            low, high = intent.get("budget_min"), intent.get("budget")
+            def vnd(value):
+                return f"{value:,}đ".replace(",", ".")
+            if low and high:
+                details.append(f"ngân sách từ {vnd(low)} đến {vnd(high)}")
+            elif low:
+                details.append(f"ngân sách tối thiểu {vnd(low)}")
+            else:
+                details.append(f"ngân sách tối đa {vnd(high)}")
         if intent.get("radius_unlimited"):
             details.append("không giới hạn bán kính")
         else:
             details.append(f"{radius_label} {intent['radius_m']} m")
         reply = "Mình đã ghi nhận " + ", ".join(details) + "."
         ready = True
+        if normalized_allergies:
+            details.append(f"tránh dị ứng {', '.join(normalized_allergies)}")
 
     return {
         "ready": ready,
         "campus": intent.get("campus"),
+        "budget_min": intent.get("budget_min"),
         "budget": intent.get("budget"),
         "budget_unlimited": intent.get("budget_unlimited", False),
         "budget_is_default": intent.get("budget_is_default", False),
@@ -1136,7 +1233,14 @@ def chat(body: ChatBody):
         "emotion": intent.get("emotion"),
         "emotion_turn": intent.get("emotion_turn"),
         "turn_count": intent.get("turn_count"),
+        "allergies": normalized_allergies,
+        "blocked_by_guardrail": False,
     }
+
+class MenuMetaIn(BaseModel):
+    phone: Optional[str] = Field(default=None, max_length=60)
+    hours: Optional[str] = Field(default=None, max_length=255)
+    notes: Optional[str] = None
 
 class ContributeIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
@@ -1150,6 +1254,7 @@ class ContributeIn(BaseModel):
     address: str = Field(min_length=2)
     hours: str = Field(default="", max_length=255)
     note: Optional[str] = None
+    menu_meta: Optional[MenuMetaIn] = None
 
 
 @app.post("/places/contribute")
@@ -1200,12 +1305,16 @@ def contribute_place(
                 address = f"{address} | {note}"
             address = address[:255]
 
+            mm = body.menu_meta
+            phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
+            menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
             cur.execute(
                 """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text, phone, menu_notes)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (name, body.campus, lat, lng, price_min, price_max,
-                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None),
+                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None,
+                 phone, menu_notes),
             )
             conn.commit()
             new_id = cur.lastrowid
@@ -1282,12 +1391,6 @@ class DishIn(BaseModel):
     ingredients: list[str] = Field(default_factory=list)
 
 
-class MenuMetaIn(BaseModel):
-    phone: Optional[str] = Field(default=None, max_length=60)
-    hours: Optional[str] = Field(default=None, max_length=255)
-    notes: Optional[str] = None
-
-
 class ContributeWithMenuIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     campus: str
@@ -1350,6 +1453,9 @@ def contribute_with_menu(
             if note:
                 address = f"{address} | {note}"
             address = address[:255]
+            nm = body.menu_data
+            phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
+            menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
 
             cur.execute(
                 """INSERT INTO places

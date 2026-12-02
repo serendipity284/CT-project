@@ -331,3 +331,83 @@
     background: var(--hx-brown);
     color: var(--hx-beige);
 }
+
+/* ---------- Tài khoản góc phải ---------- */
+.hx-account {
+    position: relative;
+}
+
+.hx-account-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    border: 0;
+    background: none;
+    padding: 0.3rem 0.2rem;
+    color: var(--hx-ink);
+    font: inherit;
+}
+
+.hx-avatar-circle {
+    flex: none;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--hx-brown);
+    background: #fff;
+}
+
+.hx-avatar-fallback {
+    display: inline-grid;
+    place-items: center;
+    background: var(--hx-brown);
+    color: var(--hx-beige);
+    font-weight: 700;
+}
+
+.hx-dropdown {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.5rem);
+    z-index: 30;
+    min-width: 12rem;
+    margin: 0;
+    padding: 0.4rem;
+    list-style: none;
+    background: #fff;
+    border: 1px solid #e4d9cc;
+    border-radius: 1rem;
+    box-shadow: 0 8px 24px rgba(75, 58, 46, 0.18);
+}
+
+    .hx-dropdown button {
+        width: 100%;
+        text-align: left;
+        border: 0;
+        background: none;
+        border-radius: 0.6rem;
+        padding: 0.65rem 0.9rem;
+        color: var(--hx-ink);
+        font: 600 0.95rem var(--font);
+    }
+
+        .hx-dropdown button:hover {
+            background: var(--hx-beige);
+        }
+
+        .hx-dropdown button.danger {
+            color: #b3261e;
+        }
+
+/* ---------- Trang cá nhân ---------- */
+.hx-profile {
+    align-items: center;
+    text-align: center;
+    gap: 0.6rem;
+}
+
+.hx-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: center;
+}

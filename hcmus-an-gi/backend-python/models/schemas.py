@@ -92,13 +92,13 @@ class ChatResponse(BaseModel):
 
 class SearchRequest(BaseModel):
     campus: Optional[Literal["q5", "lang"]] = None
+    budget_min: Optional[int] = None
     budget: Optional[int] = None
-    radius_m: int = 1000
+    radius_m: Optional[int] = None
     required_dish: Optional[str] = None
+    place_name: Optional[str] = None
     user_lat: float
     user_lng: float
-    # Nếu đã login, backend sẽ lấy preference từ DB
-    # Có thể override tạm:
     allergies: list[str] = Field(default_factory=list)
 
 
@@ -126,6 +126,7 @@ class PlaceOut(BaseModel):
     rating_count: int
     distance_m: float
     score: float
+    allergy_warning: Optional[str] = None
     matched_dishes: list[DishOut] = Field(default_factory=list)
     image_url: Optional[str] = None
     # Breakdown (debug / explainability)

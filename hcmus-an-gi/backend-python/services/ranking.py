@@ -7,8 +7,29 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, time, date
+from datetime import datetime, time
 from typing import Any, Optional
+
+from services.ingredient_names import canonical_allergen_list, canonical_ingredient
+
+import unicodedata
+# ------------------------------------------------------------
+# Core Cuisine -> Allergen Map (Tầng 1: Tên quán chuyên biệt)
+# ------------------------------------------------------------
+
+CORE_CUISINE_ALLERGEN_MAP: dict[str, list[str]] = {
+    "thịt heo": [
+        "sườn bì chả", "cơm sườn", "bún thịt nướng", "bánh mì thịt",
+        "heo quay", "xá xíu", "cháo lòng", "bún đậu mắm tôm", "nem nướng",
+        "bánh cuốn", "hủ tiếu nam vang",
+    ],
+    "thịt bò": ["phở bò", "bún bò", "bò né", "bò kho", "bò lá lốt", "lẩu bò"],
+    "thịt gà": ["cơm gà", "phở gà", "cháo gà", "gà rán", "gà nướng"],
+    "hải sản": ["hải sản", "bún riêu", "bánh canh cua", "bún thái", "ốc"],
+    "tôm": ["bún đậu mắm tôm", "bánh xèo", "gỏi cuốn", "bún thái"],
+    "cua": ["bánh canh cua", "bún riêu cua", "miến cua"],
+    "cá": ["bún cá", "cháo cá", "cá viên", "bánh canh cá"],
+}
 
 
 # ------------------------------------------------------------
@@ -72,6 +93,8 @@ class PlaceCandidate:
     s_price: float = 0.0
     s_distance: float = 0.0
     s_freshness: float = 0.0
+    allergy_penalty: float = 1.0
+    allergy_warning: Optional[str] = None
 
 
 # ------------------------------------------------------------
@@ -87,22 +110,74 @@ def haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
     return 2 * R * math.asin(min(1.0, math.sqrt(a)))
 
+def _norm_text(s: str) -> str:
+    s = (s or "").lower().replace("đ", "d")
+    s = unicodedata.normalize("NFD", s)
+    return "".join(ch for ch in s if unicodedata.category(ch) != "Mn").strip()
 
 def normalize_ingredient(s: str) -> str:
-    """Chuẩn hóa tên thành phần để so khớp dị ứng."""
-    return s.strip().lower()
+    """Chuẩn hóa tên thành phần về nhóm gốc để so khớp dị ứng."""
+    return canonical_ingredient(s)
 
 
-def has_allergy_conflict(ingredients: list[str], allergies: list[str]) -> bool:
+def find_dish_allergen_hits(dish: DishCandidate, canon_allergies: set[str]) -> set[str]:
+    """
+    Trả về tập các chất dị ứng trùng khớp trong thành phần hoặc tên món ăn.
+    """
+    if not canon_allergies:
+        return set()
+
+    dish_tokens: set[str] = {
+        canonical_ingredient(x) for x in (dish.ingredients or []) if x
+    }
+
+    # Quét thêm trong chính tên món (VD: "Cơm sườn nướng" -> "thịt heo")
+    dish_name_low = (dish.dish_name or "").strip().lower()
+    if dish_name_low:
+        full_canon = canonical_ingredient(dish_name_low)
+        if full_canon:
+            dish_tokens.add(full_canon)
+        for token in dish_name_low.split():
+            c_tok = canonical_ingredient(token)
+            if c_tok:
+                dish_tokens.add(c_tok)
+
+    return dish_tokens.intersection(canon_allergies)
+
+
+def has_allergy_conflict(
+    ingredients: list[str],
+    allergies: list[str],
+    dish_name: str = "",
+) -> bool:
     """
     Hard Filter - Allergy Rule (Spec 1.4 & PAT-01)
-    Trả về True nếu có giao giữa ingredients và allergies (bị cấm).
+    Trả về True nếu có giao giữa (ingredients + dish_name) và allergies (bị cấm).
     """
-    if not allergies:
+    canon_allergies = set(canonical_allergen_list(allergies))
+    if not canon_allergies:
         return False
-    ing_set = {normalize_ingredient(x) for x in ingredients}
-    all_set = {normalize_ingredient(x) for x in allergies}
-    return len(ing_set & all_set) > 0
+    dummy = DishCandidate(
+        dish_id=0,
+        dish_name=dish_name,
+        price=0,
+        ingredients=ingredients,
+        place_id=0,
+    )
+    return len(find_dish_allergen_hits(dummy, canon_allergies)) > 0
+
+
+def is_core_cuisine_allergic(place: PlaceCandidate, canon_allergies: set[str]) -> bool:
+    """Kiểm tra Tầng 1: Tên quán / loại hình đặc trưng có chuyên món gây dị ứng không."""
+    if not canon_allergies:
+        return False
+    name_low = (place.name or "").lower()
+    cuisine_low = (place.cuisine or "").lower()
+    for allergen in canon_allergies:
+        for kw in CORE_CUISINE_ALLERGEN_MAP.get(allergen, []):
+            if kw in name_low or kw in cuisine_low:
+                return True
+    return False
 
 
 def is_open_now(
@@ -115,23 +190,20 @@ def is_open_now(
     Hỗ trợ trường hợp qua đêm (close < open).
     """
     if open_time is None or close_time is None:
-        return True  # Không có thông tin → cho qua (có thể thay bằng False tùy chính sách)
+        return True
 
     now = now or datetime.now()
     current = now.time()
 
     if open_time <= close_time:
-        # Trong ngày: 06:00 - 14:00
         return open_time <= current <= close_time
     else:
-        # Qua đêm: 18:00 - 02:00
         return current >= open_time or current <= close_time
 
 
 def bayesian_rating(avg: float, count: int, prior_avg: float = 3.5, prior_count: int = 10) -> float:
     """
     Bayesian average để tránh quán ít review bị đánh giá quá cao/thấp.
-    Chuẩn hóa về [0, 1] sau này.
     """
     if count + prior_count == 0:
         return prior_avg
@@ -159,55 +231,113 @@ def hard_filter(
     candidates: list[PlaceCandidate],
     allergies: list[str],
     required_dish: Optional[str] = None,
+    place_name: Optional[str] = None,
+    min_price: Optional[int] = None,
     max_price: Optional[int] = None,
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None,
+    max_radius_m: Optional[float] = None,
     now: Optional[datetime] = None,
 ) -> list[PlaceCandidate]:
     """
-    Hard Constraint Filter (Spec 1.4 + PAT-01)
-    Thứ tự:
-      1. Lọc dị ứng (loại bỏ món/quán có ingredients giao với allergies)
-      2. Lọc giờ mở cửa
-      3. Lọc món + giá (nếu có required_dish / max_price)
+    Hard Constraint Filter:
+      1. Lọc tên quán (nếu user chỉ định quán) & bán kính (nếu có)
+      2. Lọc dị ứng 3 tầng
+      3. Lọc từng món trong menu khớp tên món + khoảng giá [min_price, max_price]
     """
     result: list[PlaceCandidate] = []
-    req = (required_dish or "").strip().lower()
+    req_norm = _norm_text(required_dish or "")
+    place_norm = _norm_text(place_name or "")
+    canon_allergies = set(canonical_allergen_list(allergies))
 
     for place in candidates:
-        # 2. Opening hours
-        if not is_open_now(place.open_time, place.close_time, now):
+        place.allergy_penalty = 1.0
+        place.allergy_warning = None
+
+        # 0. Lọc theo tên quán nếu có
+        if place_norm and place_norm not in _norm_text(place.name):
             continue
 
-        # 1 + 3. Allergy + Dish match
-        valid_dishes: list[DishCandidate] = []
-        for dish in place.matched_dishes:
-            # Allergy hard rule
-            if has_allergy_conflict(dish.ingredients, allergies):
+        # 0B. Tính khoảng cách và lọc theo bán kính (nếu có giới hạn)
+        if user_lat is not None and user_lng is not None:
+            tlat = place.alley_entrance_lat if place.alley_entrance_lat is not None else place.lat
+            tlng = place.alley_entrance_lng if place.alley_entrance_lng is not None else place.lng
+            place.distance_m = haversine(user_lat, user_lng, tlat, tlng)
+            if max_radius_m is not None and place.distance_m > max_radius_m:
                 continue
-            # Dish name match (nếu user yêu cầu món cụ thể)
-            if req and req not in dish.dish_name.lower() and req not in place.cuisine.lower():
-                continue
-            # Price constraint
-            if max_price is not None and dish.price > max_price:
-                continue
-            valid_dishes.append(dish)
 
-        # Nếu user yêu cầu món cụ thể mà không còn món hợp lệ → loại quán
-        if req and not valid_dishes:
+        # 1A. Tầng 1 dị ứng: Tên quán / loại hình cốt lõi
+        if is_core_cuisine_allergic(place, canon_allergies):
             continue
 
-        # Nếu không yêu cầu món cụ thể, vẫn giữ quán nếu còn ít nhất 1 món không dị ứng
-        # (hoặc không có menu chi tiết)
+        # 2. Quán chưa có thực đơn chi tiết -> fallback theo thông tin tổng quan của quán
         if not place.matched_dishes:
-            # Không có dữ liệu món → chỉ check allergy ở level quán (nếu sau này có)
+            if req_norm and req_norm not in _norm_text(place.name) and req_norm not in _norm_text(place.cuisine):
+                continue
+            if min_price is not None and place.price_max > 0 and place.price_max < min_price:
+                continue
+            if max_price is not None and place.price_min > 0 and place.price_min > max_price:
+                continue
+            if canon_allergies:
+                allergen_str = ", ".join(sorted(canon_allergies))
+                place.allergy_penalty = 0.75
+                place.allergy_warning = (
+                    f"Lưu ý dị ứng ({allergen_str}): Quán chưa có thực đơn chi tiết, "
+                    "vui lòng hỏi kỹ người bán trước khi dùng."
+                )
             place.matched_dishes = []
             result.append(place)
-        elif valid_dishes:
-            place.matched_dishes = valid_dishes
-            # Cập nhật price_min/max theo món còn lại
-            prices = [d.price for d in valid_dishes]
+            continue
+
+        # 1B. Lọc dị ứng từng món trong thực đơn
+        total_menu_dishes = len(place.matched_dishes)
+        allergy_safe_dishes: list[DishCandidate] = []
+        unsafe_dish_count = 0
+        matched_allergens_in_menu: set[str] = set()
+
+        for dish in place.matched_dishes:
+            hits = find_dish_allergen_hits(dish, canon_allergies)
+            if hits:
+                unsafe_dish_count += 1
+                matched_allergens_in_menu.update(hits)
+            else:
+                allergy_safe_dishes.append(dish)
+
+        if canon_allergies and len(allergy_safe_dishes) == 0:
+            continue
+
+        if unsafe_dish_count > 0:
+            safe_ratio = len(allergy_safe_dishes) / total_menu_dishes
+            place.allergy_penalty = max(0.4, round(safe_ratio, 2))
+            hit_str = ", ".join(sorted(matched_allergens_in_menu))
+            place.allergy_warning = (
+                f"Cảnh báo an toàn: Quán có bán món chứa {hit_str}. "
+                f"Đã ẩn {unsafe_dish_count} món không an toàn; vui lòng dặn quán tránh nhiễm chéo."
+            )
+
+        # 3. Lọc theo tên món & khoảng giá [min_price, max_price] trên tập món an toàn
+        valid_dishes: list[DishCandidate] = []
+        for dish in allergy_safe_dishes:
+            if req_norm and req_norm not in _norm_text(dish.dish_name):
+                continue
+            if min_price is not None or max_price is not None:
+                if dish.price <= 0:
+                    continue
+                if min_price is not None and dish.price < min_price:
+                    continue
+                if max_price is not None and dish.price > max_price:
+                    continue
+            valid_dishes.append(dish)
+
+        if (req_norm or min_price is not None or max_price is not None) and not valid_dishes:
+            continue
+
+        place.matched_dishes = valid_dishes
+        prices = [d.price for d in valid_dishes if d.price > 0]
+        if prices:
             place.price_min = min(prices)
             place.price_max = max(prices)
-            result.append(place)
+        result.append(place)
 
     return result
 
@@ -217,30 +347,27 @@ def compute_soft_scores(
     preference: UserPreference,
     user_lat: float,
     user_lng: float,
-    max_radius_m: float = 2000.0,
+    max_radius_m: Optional[float] = 2000.0,
 ) -> list[PlaceCandidate]:
     """
-    Personalized Soft Ranking (Spec 1.4 + PAT-02)
-    S = w1*S_feedback + w2*S_price + w3*S_distance + w4*S_freshness
-    Tất cả thành phần được chuẩn hóa về [0, 1].
+    Personalized Soft Ranking:
+    S = (w1*S_feedback + w2*S_price + w3*S_distance + w4*S_freshness) * allergy_penalty
     """
     if not places:
         return []
 
     w_price, w_dist, w_qual, w_fresh = preference.normalized_weights()
 
-    # Pre-compute min/max for price & distance (min-max normalization)
     prices = []
     distances = []
     for p in places:
-        # Dùng giá trung bình của các món khớp, hoặc price_min
+        # Tính giá trung bình từ chính các món khớp điều kiện (VD: các món bánh mì > 30k)
         if p.matched_dishes:
             avg_price = sum(d.price for d in p.matched_dishes) / len(p.matched_dishes)
         else:
             avg_price = (p.price_min + p.price_max) / 2
         prices.append(avg_price)
 
-        # Ưu tiên khoảng cách đến cổng hẻm nếu có
         tlat = p.alley_entrance_lat if p.alley_entrance_lat is not None else p.lat
         tlng = p.alley_entrance_lng if p.alley_entrance_lng is not None else p.lng
         dist = haversine(user_lat, user_lng, tlat, tlng)
@@ -251,35 +378,29 @@ def compute_soft_scores(
     price_range = max(max_price - min_price, 1.0)
 
     min_dist, max_dist = min(distances), max(distances)
-    # Dùng max_radius_m làm trần để quán ngoài bán kính bị điểm thấp
-    dist_range = max(max(max_dist, max_radius_m) - min_dist, 1.0)
+    upper_dist = max(max_dist, max_radius_m) if max_radius_m is not None else max_dist
+    dist_range = max(upper_dist - min_dist, 1.0)
 
     for i, p in enumerate(places):
-        # S_feedback (Bayesian → [0,1])
         bayes = bayesian_rating(p.rating_avg, p.rating_count)
-        p.s_feedback = max(0.0, min(1.0, (bayes - 1.0) / 4.0))  # rating 1-5 → 0-1
+        p.s_feedback = max(0.0, min(1.0, (bayes - 1.0) / 4.0))
 
-        # S_price (càng rẻ càng cao)
         p.s_price = 1.0 - (prices[i] - min_price) / price_range
 
-        # S_distance (càng gần càng cao)
         p.s_distance = 1.0 - (p.distance_m - min_dist) / dist_range
-        # Phạt thêm nếu vượt bán kính mong muốn
-        if p.distance_m > max_radius_m:
+        if max_radius_m is not None and p.distance_m > max_radius_m:
             p.s_distance *= 0.3
 
-        # S_freshness
         p.s_freshness = linear_freshness(p.updated_at)
 
-        # Final score
-        p.score = (
+        base_score = (
             w_qual * p.s_feedback
             + w_price * p.s_price
             + w_dist * p.s_distance
             + w_fresh * p.s_freshness
         )
+        p.score = base_score * p.allergy_penalty
 
-    # Sort giảm dần theo score
     places.sort(key=lambda x: x.score, reverse=True)
     return places
 
@@ -290,19 +411,26 @@ def rank_places(
     user_lat: float,
     user_lng: float,
     required_dish: Optional[str] = None,
+    place_name: Optional[str] = None,
+    min_price: Optional[int] = None,
     max_price: Optional[int] = None,
-    max_radius_m: float = 2000.0,
-    top_k: int = 15,
+    max_radius_m: Optional[float] = 2000.0,
+    top_k: int = 50,
     now: Optional[datetime] = None,
 ) -> list[PlaceCandidate]:
     """
-    Full pipeline: Hard Filter → Soft Ranking → Top-K
+    Full pipeline: Hard Filter -> Soft Ranking -> Top-K
     """
     filtered = hard_filter(
         candidates=candidates,
         allergies=preference.allergies,
         required_dish=required_dish,
+        place_name=place_name,
+        min_price=min_price,
         max_price=max_price,
+        user_lat=user_lat,
+        user_lng=user_lng,
+        max_radius_m=max_radius_m,
         now=now,
     )
     scored = compute_soft_scores(
@@ -310,12 +438,9 @@ def rank_places(
         preference=preference,
         user_lat=user_lat,
         user_lng=user_lng,
-        max_radius_m=max_radius_m, 
-
+        max_radius_m=max_radius_m,
     )
     return scored[:top_k]
-
-
 
 
 # ------------------------------------------------------------

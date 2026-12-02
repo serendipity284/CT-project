@@ -39,7 +39,7 @@ from services.alley_routing import (
     build_alley_route,
     load_graph_from_rows,
 )
-
+from services.ingredient_names import canonical_allergen_list
 router = APIRouter(tags=["HEANA"])
 
 # ------------------------------------------------------------
@@ -50,15 +50,10 @@ router = APIRouter(tags=["HEANA"])
 # Ở đây để demo logic, ta giả định có các hàm fetch_*.
 
 def get_db_connection():
-    """Placeholder - thay bằng connection pool thật."""
     import mysql.connector
-    return mysql.connector.connect(
-        host=os.getenv("MYSQL_HOST", "127.0.0.1"),
-        port=int(os.getenv("MYSQL_PORT", "3306")),
-        user=os.getenv("MYSQL_USER", "root"),
-        password=os.getenv("MYSQL_PASSWORD", ""),
-        database=os.getenv("MYSQL_DATABASE", "hcmus_an_gi"),
-    )
+    from db_config import MYSQL
+
+    return mysql.connector.connect(**MYSQL)
 
 
 def fetch_places(campus: Optional[str] = None) -> list[dict]:
@@ -264,14 +259,13 @@ def search_places(
     Full search pipeline:
     Hard Filter (Allergy + Hours + Dish) → Soft Ranking → Top 15
     """
-    # Preference
     if user_id:
         pref = fetch_user_preference(user_id)
-        # Merge allergies từ request (nếu user muốn override tạm)
-        if body.allergies:
-            pref.allergies = list(set(pref.allergies + body.allergies))
+        pref.allergies = canonical_allergen_list(
+            list(pref.allergies) + list(body.allergies or [])
+        )
     else:
-        pref = UserPreference(allergies=body.allergies)
+        pref = UserPreference(allergies=canonical_allergen_list(body.allergies or []))
 
     place_rows = fetch_places(body.campus)
     place_ids = [p["id"] for p in place_rows]
@@ -284,9 +278,11 @@ def search_places(
         user_lat=body.user_lat,
         user_lng=body.user_lng,
         required_dish=body.required_dish,
+        place_name=body.place_name,
+        min_price=body.budget_min,
         max_price=body.budget,
-        max_radius_m=float(body.radius_m),
-        top_k=15,
+        max_radius_m=float(body.radius_m) if body.radius_m is not None else None,
+        top_k=50,
     )
 
     return SearchResponse(

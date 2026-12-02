@@ -23,7 +23,7 @@ export function AlleyContribute({ placeId, campus, onDone }: Props) {
   const setStep = (i: number, patch: Partial<Step>) =>
     setSteps((arr) => arr.map((s, k) => (k === i ? { ...s, ...patch } : s)));
 
-  async function submit(e: React.FormEvent) {
+    async function submit(e: React.SyntheticEvent) {
     e.preventDefault();
     setBusy(true);
     setMsg('');

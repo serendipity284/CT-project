@@ -120,9 +120,11 @@ def run_search(
     user_lat: float,
     user_lng: float,
     required_dish: Optional[str] = None,
+    place_name: Optional[str] = None,
+    min_price: Optional[int] = None,
     max_price: Optional[int] = None,
-    max_radius_m: float = 2000.0,
-    top_k: int = 15,
+    max_radius_m: Optional[float] = None,
+    top_k: int = 50,
 ) -> tuple[list[PlaceCandidate], dict]:
     """
     Chạy full pipeline và trả về (danh sách đã rank, relaxation info).
@@ -134,27 +136,28 @@ def run_search(
         preference=preference,
         user_lat=user_lat,
         user_lng=user_lng,
-        required_dish=required_dish, 
+        required_dish=required_dish,
+        place_name=place_name,
+        min_price=min_price,
         max_price=max_price,
         max_radius_m=max_radius_m,
         top_k=top_k,
     )
 
     relaxation = None
-    if not ranked:
-        ranked = rank_places( 
+    if not ranked and max_radius_m is not None:
+        ranked = rank_places(
             candidates=candidates,
-                preference=preference,
-                user_lat=user_lat,
-                user_lng=user_lng,
-                required_dish=required_dish,
-                max_price=max_price,
-                max_radius_m=max_radius_m*1.2,
-
-                top_k=top_k
-            )
-        
-        
+            preference=preference,
+            user_lat=user_lat,
+            user_lng=user_lng,
+            required_dish=required_dish,
+            place_name=place_name,
+            min_price=min_price,
+            max_price=max_price,
+            max_radius_m=max_radius_m * 1.2,
+            top_k=top_k,
+        )
 
     return ranked, relaxation or {}
 
@@ -212,6 +215,7 @@ def candidate_to_dict(p: PlaceCandidate) -> dict[str, Any]:
         "rating_count": p.rating_count,
         "distance_m": round(p.distance_m),
         "score": round(p.score, 4),
+        "allergy_warning": p.allergy_warning,
         "matched_dishes": [
             {
                 "dish_id": d.dish_id,

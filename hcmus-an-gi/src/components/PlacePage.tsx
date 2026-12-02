@@ -33,7 +33,6 @@ type Props = {
   };
   onBack: () => void;
   onSwitch: (m: PlaceMode) => void;
-  onBigMap: () => void;
 };
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
@@ -85,7 +84,7 @@ function GoogleReviews({ placeId }: { placeId: number }) {
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-  mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, onBigMap,
+  mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch,
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -190,7 +189,6 @@ export function PlacePage({
               </a>
               <a target="_blank" rel="noreferrer" href={mapsSearchUrl(place.address)}>Theo địa chỉ</a>
               <a target="_blank" rel="noreferrer" href={mapsPinUrl(place.lat, place.lng)}>Theo vị trí</a>
-              <button type="button" onClick={onBigMap}>Xem cùng các quán khác</button>
             </div>
           </div>
         )}

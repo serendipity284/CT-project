@@ -170,6 +170,7 @@ export async function postChat(
   slots: {
     campus?: string;
     budget?: number | null;
+    budget_min?: number | null;
     budget_unlimited?: boolean;
     budget_is_default?: boolean;
     radius_m?: number | null;
@@ -178,6 +179,7 @@ export async function postChat(
     food_name?: string | null;
     place_name?: string | null;
     preference?: string;
+    allergies?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -185,8 +187,10 @@ export async function postChat(
 ) {
   return req<{
     ready: boolean;
+    blocked_by_guardrail?: boolean;
     campus?: string;
     budget?: number | null;
+    budget_min?: number | null;
     budget_unlimited?: boolean;
     budget_is_default?: boolean;
     radius_m?: number | null;
@@ -195,6 +199,7 @@ export async function postChat(
     food_name?: string | null;
     place_name?: string | null;
     preference?: string;
+    allergies?: string[];
     reply: string;
     emotion?: EmotionContext;
     emotion_turn?: number;
@@ -321,4 +326,101 @@ export const fetchGoogleReviews = (placeId: number) =>
     reviews: { author: string; rating: number; when: string; text: string }[];
   }>(`/places/${placeId}/google-reviews`);
 
-  
+export type HeanaRankedPlace = {
+  place_id: number;
+  name: string;
+  campus: string;
+  address: string;
+  lat: number;
+  lng: number;
+  hours_text: string;
+  price_min: number;
+  price_max: number;
+  cuisine: string;
+  rating_avg: number;
+  rating_count: number;
+  distance_m: number;
+  score: number;
+  allergy_warning?: string | null;
+  matched_dishes: {
+    dish_id: number;
+    dish_name: string;
+    price: number;
+    ingredients: string[];
+  }[];
+};
+export async function searchHeanaPlaces(params: {
+  campus: string;
+  user_lat: number;
+  user_lng: number;
+  budget_min?: number | null;
+  budget?: number | null;
+  radius_m?: number | null;
+  required_dish?: string | null;
+  place_name?: string | null;
+  allergies?: string[];
+}) {
+  return req<{
+    places: HeanaRankedPlace[];
+    total: number;
+    relaxation?: unknown;
+  }>("/api/heana/search", {
+    method: "POST",
+    body: JSON.stringify({
+      campus: params.campus,
+      user_lat: params.user_lat,
+      user_lng: params.user_lng,
+      budget_min: params.budget_min ?? null,
+      budget: params.budget ?? null,
+      radius_m: params.radius_m ?? null,
+      required_dish: params.required_dish ?? null,
+      place_name: params.place_name ?? null,
+      allergies: params.allergies ?? [],
+    }),
+  });
+}
+
+export type MeUser = { id: string; email: string; name: string; avatar_url: string | null };
+
+export const fetchMe = () => req<MeUser>("/users/me");
+
+/** Backend trả đường dẫn tương đối (/uploads/...) nên cần ghép với BASE. */
+export function avatarSrc(url?: string | null): string | null {
+    if (!url) return null;
+    return /^https?:/i.test(url) ? url : `${BASE}${url}`;
+}
+
+export async function uploadAvatar(file: File) {
+    const token = localStorage.getItem("hcmus_api_token");
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${BASE}/users/me/avatar`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+    });
+    if (!res.ok) {
+        let msg = res.statusText;
+        try { const j = await res.json(); msg = j.detail ?? msg; } catch { /* */ }
+        throw new Error(typeof msg === "string" ? msg : "Không tải được ảnh");
+    }
+    return res.json() as Promise<{ ok: boolean; user: MeUser }>;
+}
+
+export const resetAvatarApi = () =>
+    req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });
+
+
+export async function updateNameApi(name: string) {
+  const data = await req<{ ok: boolean; user: MeUser }>("/users/me", {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+  // cập nhật bản lưu trong localStorage cho khớp
+  try {
+    const raw = localStorage.getItem("hcmus_api_user");
+    const cur = raw ? JSON.parse(raw) : {};
+    localStorage.setItem("hcmus_api_user", JSON.stringify({ ...cur, name: data.user.name }));
+  } catch { /* */ }
+  return data;
+}

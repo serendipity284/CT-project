@@ -34,7 +34,8 @@ class ExtractedIntent(BaseModel):
     campus: Optional[Literal["q5", "lang"]] = None
 
     # Ngân sách (VND)
-    budget: Optional[int] = None
+    budget: Optional[int] = None  # Upper bound in VND
+    budget_min: Optional[int] = None
     budget_unlimited: bool = False
     budget_is_default: bool = False
 
@@ -54,3 +55,7 @@ class ExtractedIntent(BaseModel):
     # Cảm xúc
     emotion: Optional[EmotionInfo] = None
     emotion_turn: Optional[int] = None
+
+    allergies: list[str] = Field(default_factory=list)
+
+    allergy_warning: Optional[str] = None

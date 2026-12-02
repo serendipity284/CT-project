@@ -1,4 +1,5 @@
 import os
+import re 
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -6,8 +7,8 @@ from google import genai
 from google.genai import types
 
 from .food import fallback_extract_food, remove_accents
+from .normalizer import parse_budget_bounds
 from .schemas import ExtractedIntent
-
 
 # Đọc file .env nằm trong backend-python
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -73,6 +74,10 @@ Nếu người dùng yêu cầu bỏ giới hạn, đặt budget_unlimited hoặ
 cho đúng tiêu chí và để giá trị tương ứng null. Nếu không nhắc tiêu chí, để null và cờ false.
 
 ## TRÍCH XUẤT NGÂN SÁCH (budget)
+budget là giá tối đa, budget_min là giá tối thiểu. Hai cận tính cả mức đã nêu.
+- "tối đa 50k" hoặc "50k": budget=50000, budget_min=null.
+- "ít nhất 30k", "trên 30k": budget_min=30000, budget=null.
+- "từ 30 đến 50 nghìn": budget_min=30000, budget=50000.
 Luôn trả về số nguyên VND:
 - "35k" = 35000, "35K" = 35000, "35 K" = 35000
 - "35.000" = 35000, "35,000" = 35000
@@ -113,6 +118,23 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
             )
             if response.text:
                 extracted = ExtractedIntent.model_validate_json(response.text)
+                budget_text = message
+                if extracted.place_name:
+                    budget_text = budget_text.replace(extracted.place_name, "", 1)
+                parsed_min, parsed_max = parse_budget_bounds(
+                    remove_accents(budget_text).casefold()
+                )
+                if parsed_min is not None or parsed_max is not None:
+                    extracted.budget_min = parsed_min
+                    extracted.budget = parsed_max
+                    extracted.budget_unlimited = False
+
+                # Gộp thêm dị ứng bắt được bằng regex
+                merged_allergies = list(extracted.allergies or [])
+                for a in _extract_allergies_fallback(message):
+                    if a not in merged_allergies:
+                        merged_allergies.append(a)
+                extracted.allergies = merged_allergies
                 # Recover the original spelling and modifiers if the model shortens a name.
                 fallback = fallback_extract_food(message)
                 if not extracted.place_name and not extracted.food_name:
@@ -135,3 +157,24 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
             continue
 
     raise ValueError(f"Tất cả các model Gemini đều thất bại: {last_err}")
+
+_ALLERGY_PATTERNS = [
+    r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
+    r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+    r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
+    r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
+]
+
+def _extract_allergies_fallback(text: str) -> list[str]:
+    low = text.lower()
+    found: list[str] = []
+    for pat in _ALLERGY_PATTERNS:
+        for m in re.finditer(pat, low):
+            chunk = m.group(1).strip()
+            # Tách theo "và", "với", ",", "/"
+            parts = re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", chunk)
+            for p in parts:
+                p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", p).strip()
+                if 1 <= len(p) <= 30 and p not in found:
+                    found.append(p)
+    return found
