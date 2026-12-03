@@ -11,20 +11,21 @@ export async function fetchWalkingRoute(
   fromLng: number,
   toLat: number,
   toLng: number,
+  signal?: AbortSignal,
 ): Promise<RouteResult | null> {
   const url =
-    `https://router.project-osrm.org/route/v1/walking/` +
+    `https://routing.openstreetmap.de/routed-foot/route/v1/driving/` +
     `${fromLng},${fromLat};${toLng},${toLat}` +
     `?overview=full&geometries=geojson`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     if (!res.ok) return null;
     const data = await res.json();
     const route = data?.routes?.[0];
     if (!route?.geometry?.coordinates?.length) return null;
     return {
       coordinates: route.geometry.coordinates as [number, number][],
-      distanceM: Math.round(route.distance),
+      distanceM: route.distance,
       durationSec: Math.round(route.duration),
     };
   } catch {

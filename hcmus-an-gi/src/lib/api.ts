@@ -159,6 +159,8 @@ export async function postHistory(campus: string, budget: number | null, radiusM
   });
 }
 
+export type PendingChatAction = "confirm_emotion_search" | null;
+
 export type EmotionContext = {
   category?: string;
   confidence?: number;
@@ -180,6 +182,11 @@ export async function postChat(
     place_name?: string | null;
     preference?: string;
     allergies?: string[];
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -201,6 +208,11 @@ export async function postChat(
     preference?: string;
     allergies?: string[];
     reply: string;
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -326,28 +338,59 @@ export const fetchGoogleReviews = (placeId: number) =>
     reviews: { author: string; rating: number; when: string; text: string }[];
   }>(`/places/${placeId}/google-reviews`);
 
-  export type HeanaRankedPlace = ApiPlace & {
-  score?: number;
-  allergy_warning?: string | null;
-  safe_dishes?: ApiDish[];
-};
-
-export async function searchHeanaPlaces(params: {
+export type HeanaRankedPlace = {
+  place_id: number;
+  name: string;
   campus: string;
+  address: string;
+  lat: number;
+  lng: number;
+  hours_text: string;
+  price_min: number;
+  price_max: number;
+  cuisine: string;
+  rating_avg: number;
+  rating_count: number;
+  distance_m: number;
+  score: number;
+  allergy_warning?: string | null;
+  matched_dishes: {
+    dish_id: number;
+    dish_name: string;
+    price: number;
+    ingredients: string[];
+  }[];
+};
+export async function searchHeanaPlaces(params: {
+  all_candidates?: boolean;
+  campus: string;
+  user_lat: number;
+  user_lng: number;
+  budget_min?: number | null;
   budget?: number | null;
   radius_m?: number | null;
-  food_name?: string | null;
+  required_dish?: string | null;
   place_name?: string | null;
-  preference?: string;
-  extra_allergies?: string[];
+  allergies?: string[];
 }) {
   return req<{
     places: HeanaRankedPlace[];
-    relaxed?: boolean;
-    message?: string;
+    total: number;
+    relaxation?: unknown;
   }>("/api/heana/search", {
     method: "POST",
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      campus: params.campus,
+      user_lat: params.user_lat,
+      user_lng: params.user_lng,
+      budget_min: params.budget_min ?? null,
+      budget: params.budget ?? null,
+      radius_m: params.radius_m ?? null,
+      all_candidates: params.all_candidates ?? false,
+      required_dish: params.required_dish ?? null,
+      place_name: params.place_name ?? null,
+      allergies: params.allergies ?? [],
+    }),
   });
 }
 
@@ -380,3 +423,18 @@ export async function uploadAvatar(file: File) {
 
 export const resetAvatarApi = () =>
     req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });
+
+
+export async function updateNameApi(name: string) {
+  const data = await req<{ ok: boolean; user: MeUser }>("/users/me", {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+  // cập nhật bản lưu trong localStorage cho khớp
+  try {
+    const raw = localStorage.getItem("hcmus_api_user");
+    const cur = raw ? JSON.parse(raw) : {};
+    localStorage.setItem("hcmus_api_user", JSON.stringify({ ...cur, name: data.user.name }));
+  } catch { /* */ }
+  return data;
+}

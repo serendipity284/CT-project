@@ -3,6 +3,10 @@ import limitPatterns from "../../backend-python/input_understanding/unlimited_pa
 import { CAMPUSES, type CampusId } from "./campuses";
 
 export type Intent = {
+  preference?: string;
+  distanceMode?: "walking" | "radius";
+  openAt?: number | null;
+  sortOrder?: "near" | "price_asc" | "price_desc";
   budgetIsDefault?: boolean;
   radiusIsDefault?: boolean;
   foodName?: string | null;

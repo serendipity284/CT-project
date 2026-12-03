@@ -7,8 +7,8 @@ from google import genai
 from google.genai import types
 
 from .food import fallback_extract_food, remove_accents
+from .normalizer import parse_budget_bounds
 from .schemas import ExtractedIntent
-
 
 # Đọc file .env nằm trong backend-python
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -93,6 +93,26 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
 ## NHẬN DIỆN CẢM XÚC (emotion)
 - "sadness", "stress", "tiredness", "happiness", "celebration", "boredom", "comfort", "neutral"
 
+Nếu người dùng chia sẻ tâm trạng hoặc muốn gợi ý món theo tâm trạng, dùng emotion_based_food_suggestion.
+Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng cảm xúc cũ khi câu hiện tại tiếp nối chủ đề đó.
+- wants_food_suggestion: true khi người dùng muốn gợi ý món, false nếu chỉ chia sẻ cảm xúc.
+- reply: với emotion_based_food_suggestion, viết 1–2 câu tiếng Việt tự nhiên, ngắn gọn,
+  bám sát điều người dùng vừa kể và gợi ý 1–2 món cụ thể phù hợp với sở thích và ràng buộc đã biết.
+  Kể cả khi người dùng chỉ nói “tôi chán”, hãy nêu tên món trước khi backend mời tìm quán.
+  Không viết câu hỏi hoặc lời mời tìm quán (backend sẽ thêm), không đưa tên quán, giá,
+  khẳng định có món trong thực đơn hoặc hứa hẹn tác dụng sức khỏe.
+  Chỉ điền food_name nếu người dùng nêu món, không dùng món tự gợi ý làm bộ lọc.
+  suggested_foods: liệt kê đúng 1–2 tên món cụ thể được đề xuất trong reply, giữ nguyên
+  cách viết trong câu. Không liệt kê món người dùng chán, muốn tránh hoặc chỉ nhắc để so sánh.
+  Nếu không đề xuất món cụ thể, trả danh sách rỗng. Với intent khác, để reply là null.
+
+## ĐIỀU KIỆN TÌM KIẾM
+- Nếu người dùng đưa ra nhiều món thay thế nhau, liệt kê các món trong food_options và để food_name null.
+- sort_order chỉ điền khi có yêu cầu xếp theo giá tăng, giảm hoặc gần nhất.
+- open_at là số phút từ 00:00 khi người dùng hỏi quán còn mở tại một giờ cụ thể.
+- Với câu cập nhật địa điểm, giá, thứ tự hoặc khoảng cách, để tên món và tên quán null trừ khi người dùng nêu tên mới.
+- Ưu tiên yêu cầu tìm quán khi cảm xúc bị phủ định. Không nhầm điều kiện tìm kiếm với tên món.
+
 ## QUY TẮC CHUNG
 - Không tự suy đoán thông tin chưa được cung cấp — để null
 - Giữ thông tin cũ nếu người dùng không thay đổi
@@ -118,6 +138,23 @@ CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ gi
             )
             if response.text:
                 extracted = ExtractedIntent.model_validate_json(response.text)
+                budget_text = message
+                if extracted.place_name:
+                    budget_text = budget_text.replace(extracted.place_name, "", 1)
+                parsed_min, parsed_max = parse_budget_bounds(
+                    remove_accents(budget_text).casefold()
+                )
+                if parsed_min is not None or parsed_max is not None:
+                    extracted.budget_min = parsed_min
+                    extracted.budget = parsed_max
+                    extracted.budget_unlimited = False
+
+                # Gộp thêm dị ứng bắt được bằng regex
+                merged_allergies = list(extracted.allergies or [])
+                for a in _extract_allergies_fallback(message):
+                    if a not in merged_allergies:
+                        merged_allergies.append(a)
+                extracted.allergies = merged_allergies
                 # Recover the original spelling and modifiers if the model shortens a name.
                 fallback = fallback_extract_food(message)
                 if not extracted.place_name and not extracted.food_name:

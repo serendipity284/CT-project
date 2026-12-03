@@ -1,3 +1,4 @@
+import { continuesSearch, matchesDish, openAt } from "./lib/chat-search";
 import { useCallback, useEffect, useMemo,useRef, useState } from "react";
 import { Bookmark, RefreshCw, Send } from "lucide-react";
 import {
@@ -15,8 +16,10 @@ import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
 import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
-import { avatarSrc, fetchMe } from "./lib/api";
+import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
+import { updateNameApi } from "./lib/api";
+import { comparePrice, comparePreference } from "./lib/sort-places";
 
 import {
   apiEnabled, 
@@ -47,7 +50,9 @@ import {
   type ApiPlaceInfo,
   type ApiSavedPlace,
   type EmotionContext,
+  type PendingChatAction,
   type ScannedDish,
+  type HeanaRankedPlace
 } from "./lib/api";
 import { mapsPinUrl, mapsSearchUrl, splitAddress } from "./lib/maps";
 import { shrinkImage } from "./lib/image";
@@ -75,10 +80,11 @@ import {
   toggleSave,
   addContribution,
   getContributions,
-  getGuestPref,
-  setGuestPref,
-  isSurveySkipped,
-  setSurveySkipped,
+  // getGuestPref,
+  // setGuestPref,
+  // isSurveySkipped,
+  // setSurveySkipped,
+  renameUser,
   type HistoryItem,
   type Review,
   type User,
@@ -103,6 +109,7 @@ import { onAuthStateChanged } from "firebase/auth";
 type SavedPlace = Place & { dishes: ApiDish[]; menu_meta?: ApiMenuMeta | null };
 type MenuFile = { file: File; url: string };
 type ScanMeta = { phone: string; hours: string; notes: string };
+const EMPTY_META: ScanMeta = { phone: "", hours: "", notes: "" };
 type SortKey = "near" | "price_asc" | "price_desc";
 
 /** Bỏ dấu tiếng Việt + chữ thường để so khớp tìm kiếm ("pho" khớp "Phở"). */
@@ -114,6 +121,10 @@ function normalizeText(s: string) {
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
 }
+function menuPhrase(text: string) {
+  return normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 /** Từ điển nhóm nguyên liệu: nhập từ gốc -> tự động chặn các chế phẩm/bộ phận liên quan */
 const ALLERGEN_SYNONYMS: Record<string, string[]> = {
   "thit heo": [
@@ -249,7 +260,7 @@ function hasAllergen(place: Place, allergies: string[]): boolean {
 }
 
 export default function App() {
-    const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
+  const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
   const useApi = apiEnabled();
   
   const [apiError, setApiError] = useState("");
@@ -282,9 +293,9 @@ export default function App() {
   const [tab, setTab] = useState<"list" | "chat" | "me" | "contribute">("list");
   const [intent, setIntent] = useState<Intent>({});
 
-  const [chatFilter, setChatFilter] = useState({ food: "", place: "" });
+  const [chatFilter, setChatFilter] = useState<{ food: string; place: string; suggestedFoods: string[] }>({ food: "", place: "", suggestedFoods: [] });
   const [chatAllergies, setChatAllergies] = useState<string[]>([]);
-
+  const [serverResults, setServerResults] = useState<HeanaRankedPlace[] | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       role: "bot",
@@ -298,6 +309,7 @@ export default function App() {
   // "chat" = giao diện chat mới (mặc định); "classic" = giao diện danh sách + bản đồ cũ
   const [screen, setScreen] = useState<"chat" | "place" | "classic" | "profile">("chat");
   const [placeMode, setPlaceMode] = useState<PlaceMode>("detail");
+  const [placeReturn, setPlaceReturn] = useState<"chat" | "classic">("chat");
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [routeMeta, setRouteMeta] = useState<{ distanceM: number; durationSec: number } | null>(
     null,
@@ -317,6 +329,7 @@ export default function App() {
   const [contribMsg, setContribMsg] = useState("");
   const [contribBusy, setContribBusy] = useState(false);
   const [scannedDishes, setScannedDishes] = useState<ScannedDish[]>([]);
+  const [menuMode, setMenuMode] = useState<"scan" | "manual">("scan");
   const [scanBusy, setScanBusy] = useState(false);
   const [menuFiles, setMenuFiles] = useState<MenuFile[]>([]);
   const [scanMeta, setScanMeta] = useState<ScanMeta | null>(null);
@@ -324,9 +337,13 @@ export default function App() {
   const [savedApi, setSavedApi] = useState<ApiSavedPlace[]>([]);
   const [viewSavedId, setViewSavedId] = useState<number | null>(null);
   // Emotion context from server – persisted across chat turns
+  const chatRequestId = useRef(0);
+  const [pendingAction, setPendingAction] = useState<PendingChatAction>(null);
   const [emotionCtx, setEmotionCtx] = useState<EmotionContext>(null);
   const [emotionTurn, setEmotionTurn] = useState<number | undefined>(undefined);
   const [turnCount, setTurnCount] = useState(0);
+  const [entered, setEntered] = useState(false);          // đã qua màn chào chưa
+  const guestAnswers = useRef<SurveyAnswers | null>(null); // kết quả khách, chỉ trong phiên
 
   const [pref, setPref] = useState<UserPreference>(DEFAULT_PREFERENCE);
   const [surveyStage, setSurveyStage] = useState<"q1" | "q2" | "q3" | null>(null);
@@ -334,7 +351,7 @@ export default function App() {
     q1: "any",
     q2: null,
   });
-  const askedFor = useRef<string | null>(null);
+  // const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
     // true = lần tìm trước đã ra danh sách -> tin nhắn kế tiếp là một lần tìm mới
@@ -367,7 +384,6 @@ const detailedPlaces = await Promise.all(
     };
   })
 );
-setPlaces(detailedPlaces);
       setPlaces(detailedPlaces);
       const revs = await apiFetchReviews();
       setReviews(
@@ -442,7 +458,9 @@ setPlaces(detailedPlaces);
   useEffect(() => {
     void loadFromApi();
   }, [loadFromApi]);
-  const browsingDirectory = screen === "classic" && tab === "list";
+  const browsingDirectory =
+        (screen === "classic" || (screen === "place" && placeReturn === "classic")) &&
+        tab === "list";
   const searchText = browsingDirectory ? directoryQuery : query;
   const allAllergies = useMemo(() => {
   const fromSurvey = (pref.allergies ?? [])
@@ -452,33 +470,100 @@ setPlaces(detailedPlaces);
   return Array.from(new Set([...fromSurvey, ...chatAllergies]));
 }, [pref.allergies, chatAllergies]);
 
-  const ranked = useMemo(() => {
-    
+  const walkingSearch = !browsingDirectory && intent.distanceMode === "walking";
+  const [walkingResult, setWalkingResult] = useState<{ key: string; distances: Map<number, number> } | null>(null);
+  const walkingCandidates = useMemo(() => walkingSearch ? places.filter(p =>
+    p.campus === campus && (radius === null || haversine(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng) <= radius)
+  ) : [], [walkingSearch, places, campus, radius, userLoc.origin.lat, userLoc.origin.lng]);
+  const walkingKey = [userLoc.origin.lat, userLoc.origin.lng, ...walkingCandidates.map(p => [p.id,p.lat,p.lng].join(","))].join("|");
+  useEffect(() => {
+    if (!walkingSearch) return;
+    const controller = new AbortController();
+    const distances = new Map<number, number>();
+    async function loadDistances() {
+      for (const p of walkingCandidates) {
+        if (controller.signal.aborted) return;
+        const route = await fetchWalkingRoute(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng, controller.signal);
+        if (route) distances.set(p.id, route.distanceM);
+      }
+      if (!controller.signal.aborted) setWalkingResult({ key: walkingKey, distances });
+    }
+    void loadDistances();
+    return () => controller.abort();
+  }, [walkingSearch, walkingKey, walkingCandidates, userLoc.origin.lat, userLoc.origin.lng]);
 
+  const ratings = useMemo(() => {
+        const m: Record<number, { avg: number; count: number }> = {};
+        for (const r of reviews) {
+            const cur = m[r.placeId] ?? { avg: 0, count: 0 };
+            m[r.placeId] = { avg: (cur.avg * cur.count + r.rating) / (cur.count + 1), count: cur.count + 1 };
+        }
+    return m;
+  }, [reviews]);
+  const ranked = useMemo(() => {
     const tokens = normalizeText(searchText).split(/\s+/).filter(Boolean);
-    const allCampuses = browsingDirectory ? !directoryHistoryFilter : Boolean(chatFilter.place) && !intent.campus;
+    const allCampuses = browsingDirectory
+      ? !directoryHistoryFilter
+      : Boolean(chatFilter.place) && !intent.campus;
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
 
     const food = browsingDirectory ? "" : normalizeText(chatFilter.food);
+    const menuTerms = browsingDirectory || food || pendingAction ? [] : chatFilter.suggestedFoods.map(menuPhrase).filter(Boolean);
     const placeQ = browsingDirectory ? "" : normalizeText(chatFilter.place);
+    const prefCmp = browsingDirectory ? null : comparePreference(pref, ratings);
 
-    // 3 = tên quán chứa món, 2 = có món trong menu, 1 = loại món khớp, 0 = không liên quan
+    const serverOrder = browsingDirectory || !serverResults ? null :
+      new Map(serverResults.map((row, index) => [row.place_id, { row, index }]));
+
     const relevance = (p: Place) => {
       if (!food) return 0;
-      if  (normalizeText(p.name).includes(food)) return 3;
-      if ((p.dish_names ?? []).some((d) => normalizeText(d).includes(food))) return 2;
+      if ((p.dish_names ?? []).some((d) => normalizeText(d).includes(food))) return 3;
+      if (normalizeText(p.name).includes(food)) return 2;
       if (normalizeText(p.cuisine).includes(food)) return 1;
       return 0;
     };
 
+    const dishTerms = food ? [food] : menuTerms;
+    const preference = browsingDirectory ? undefined : intent.preference;
+    const usesDishPrice = !browsingDirectory && dishTerms.length > 0 &&
+      (budgetMin !== null || budget !== null || sortBy !== "near");
+    const dishPrices = new Map<number, number>();
+    const matchedLabels = new Map<number, string>();
     const list = places
+      .filter((p) => !serverOrder || serverOrder.has(p.id))
       .filter((p) => allCampuses || p.campus === campus)
       .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies))
       .map((p) => ({
         ...p,
-        meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
+        price_min: serverOrder?.get(p.id)?.row.price_min ?? p.price_min,
+        price_max: serverOrder?.get(p.id)?.row.price_max ?? p.price_max,
+        meters: walkingSearch ? (walkingResult?.key === walkingKey ? walkingResult.distances.get(p.id) ?? Infinity : Infinity)
+          : haversine(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng),
       }))
-      .filter((p) => !limitResults || ((budgetMin === null || p.price_max >= budgetMin) && (budget === null || p.price_min <= budget) && (radius === null || p.meters <= radius * 1.2)))
+      .filter((p) => {
+        if (!Number.isFinite(p.meters)) return false;
+        if (!limitResults) return true;
+        if (radius !== null && p.meters > radius) return false;
+
+        const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
+        if (dishes.length > 0 && (food || budgetMin !== null || budget !== null)) {
+          const matching = dishes.filter((d) => {
+            if (isDishAllergic(d, allAllergies)) return false;
+            if (food && !normalizeText(d.name).includes(food)) return false;
+            if (budgetMin !== null || budget !== null) {
+              if (d.price == null || d.price <= 0) return false;
+              if (budgetMin !== null && d.price < budgetMin) return false;
+              if (budget !== null && d.price > budget) return false;
+            }
+            return true;
+          });
+          return matching.length > 0;
+        }
+
+        if (budgetMin !== null && p.price_max > 0 && p.price_max < budgetMin) return false;
+        if (budget !== null && p.price_min > 0 && p.price_min > budget) return false;
+        return true;
+      })
       .filter((p) => !onlySaved || saved.includes(p.id))
       .filter((p) => {
         if (browsingDirectory) {
@@ -486,25 +571,53 @@ setPlaces(detailedPlaces);
           const hay = normalizeText(`${p.name} ${p.cuisine} ${p.address}`);
           return tokens.every((t) => hay.includes(t));
         }
+        if (intent.openAt != null && !openAt(p.hours, intent.openAt)) return false;
+        if (usesDishPrice || preference || menuTerms.length) {
+          const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
+          const row = serverOrder?.get(p.id)?.row;
+          const eligible = row ? new Set(row.matched_dishes.map(d => d.dish_id)) : null;
+          const matches = dishes.filter(d => (!eligible || eligible.has(d.id)) && matchesDish(d, dishTerms, preference, budgetMin, budget) && !isDishAllergic(d, allAllergies));
+          if (!matches.length) return false;
+          const prices = matches.map(d => d.price).filter((v): v is number => v != null && v > 0);
+          if (usesDishPrice && !prices.length) return false;
+          if (prices.length) {
+            const price = sortBy === "price_desc" ? Math.max(...prices) : Math.min(...prices);
+            dishPrices.set(p.id, price);
+            const dish = matches.find(d => d.price === price)!;
+            matchedLabels.set(p.id, dish.name + " · " + price.toLocaleString("vi-VN") + "đ");
+          }
+        }
+        if (menuTerms.length && !(p.dish_names ?? []).some((dish) => {
+          const name = " " + menuPhrase(dish) + " ";
+          return menuTerms.some((term) => name.includes(" " + term + " "));
+        })) return false;
         if (placeQ && !normalizeText(p.name).includes(placeQ)) return false;
-        if (food && relevance(p) === 0) return false; // loại hẳn quán không liên quan
+        if (food && relevance(p) === 0) return false;
         return true;
       });
 
     const priceKnown = (p: { price_max: number }) => p.price_max > 0;
     list.sort((a, b) => {
-      if (food) {
+      if (!browsingDirectory && !intent.sortOrder && serverOrder) {
+        return (prefCmp?.(a, b) ?? 0) || serverOrder.get(a.id)!.index - serverOrder.get(b.id)!.index;
+      }
+      if (food && sortBy === "near" && intent.sortOrder !== "near") {
         const d = relevance(b) - relevance(a);
         if (d) return d;
       }
+      if (!intent.sortOrder && prefCmp) return prefCmp(a, b) || a.meters - b.meters;
       if (sortBy === "near") return a.meters - b.meters;
+      if (usesDishPrice) {
+        const delta = dishPrices.get(a.id)! - dishPrices.get(b.id)!;
+        return (sortBy === "price_desc" ? -delta : delta) || a.meters - b.meters;
+      }
       if (priceKnown(a) !== priceKnown(b)) return priceKnown(a) ? -1 : 1;
-      const diff = sortBy === "price_asc" ? a.price_min - b.price_min : b.price_max - a.price_max;
+      const diff = sortBy === "price_asc" ? comparePrice(a, b) : b.price_max - a.price_max || b.price_min - a.price_min;
       return diff || a.meters - b.meters;
     });
-    return list;
-  }, [places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
-      browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies]);
+    return list.map(p => ({ ...p, meters: Math.round(p.meters), matchedDish: matchedLabels.get(p.id) }));
+  }, [walkingSearch, walkingKey, walkingResult, places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
+      browsingDirectory, directoryHistoryFilter, chatFilter, pendingAction, intent, userLoc.origin.lat, userLoc.origin.lng, allAllergies, serverResults, pref, ratings]);
 
   const active: (Place & { meters: number }) | null =
     ranked.find((p) => p.id === activeId) ?? ranked[0] ?? null;
@@ -568,30 +681,32 @@ setPlaces(detailedPlaces);
 
  
   useEffect(() => {
+    if (!user || !useApi) return;
     let cancelled = false;
-    const key = user?.id ?? "guest";
-    const autoAsk = () => {
-      if (askedFor.current === key) return;
-      if (isSurveySkipped(key)) return
-      askedFor.current = key;
-      startSurvey(true);
-    };
     (async () => {
-      if (user && useApi) {
+      // Khách vừa khảo sát trước khi đăng nhập -> gắn vào tài khoản này
+      const pending = guestAnswers.current;
+      if (pending) {
         try {
-          const p = await fetchPreferenceApi();
-          if (cancelled) return;
-          setPref(p);
-          if (!p.survey_done) autoAsk();
-        } catch { /* token hết hạn */ }
-      } else {
-        const g = getGuestPref();
-        setPref(g ?? DEFAULT_PREFERENCE);
-        if (!g) autoAsk();
+          const p = await saveSurveyApi(pending);
+          guestAnswers.current = null;
+          if (!cancelled) setPref(p);
+          return;
+        } catch {
+          /* lưu lỗi thì rơi xuống: đọc khảo sát đã có của tài khoản */
+        }
+      }
+      try {
+        const p = await fetchPreferenceApi();
+        if (cancelled) return;
+        setPref(p);
+        if (!p.survey_done) startSurvey(true); // tài khoản mới chưa khảo sát
+      } catch {
+        /* token hết hạn */
       }
     })();
     return () => { cancelled = true; };
-  }, [user, useApi]);
+  }, [user?.id, useApi]);
 
   const savedPlaces: SavedPlace[] = useApi
     ? savedApi.map((p) => ({ ...p, campus: p.campus as CampusId }))
@@ -604,14 +719,6 @@ setPlaces(detailedPlaces);
       ? activeReviews.reduce((s, r) => s + r.rating, 0) / activeReviews.length
       : 0;
 
-  const ratings = useMemo(() => {
-    const m: Record<number, { avg: number; count: number }> = {};
-    for (const r of reviews) {
-      const cur = m[r.placeId] ?? { avg: 0, count: 0 };
-      m[r.placeId] = { avg: (cur.avg * cur.count + r.rating) / (cur.count + 1), count: cur.count + 1 };
-    }
-    return m;
-  }, [reviews]);
 
   async function remember(query: string, search = { campus, budget, radiusM: radius }) {
     if (!user) return;
@@ -637,7 +744,18 @@ setPlaces(detailedPlaces);
     }
   }
 
+  function doLogout() {
+  if (useApi) logoutApi();
+  else signOut();
+  setUser(null);
+  setPref(DEFAULT_PREFERENCE);
+  guestAnswers.current = null;
+  startNewChat();
+  setEntered(false);
+  }
+
   function applyIntent(next: Intent) {
+    if (next.sortOrder) setSortBy(next.sortOrder);
     if (next.campus) setCampus(next.campus);
     setBudgetMin(next.budgetMin ?? null);
     if (next.budget !== undefined) setBudget(next.budget);
@@ -704,7 +822,10 @@ setPlaces(detailedPlaces);
   /** Xoá điều kiện mà bot đang nhớ từ lần tìm trước. */
   function clearSearchContext() {
     setIntent({});
-    setChatFilter({ food: "", place: "" });
+    setChatFilter({ food: "", place: "", suggestedFoods: [] });
+    chatRequestId.current++;
+    setPendingAction(null);
+    setServerResults(null);
     setEmotionCtx(null);
     setEmotionTurn(undefined);
     setTurnCount(0);
@@ -765,12 +886,13 @@ setPlaces(detailedPlaces);
     }
 
     // Lần tìm trước đã xong -> bắt đầu sạch. Dị ứng đã nói trong chat được GIỮ lại.
-    const isNewSearch = searchDone.current;
+    const isNewSearch = searchDone.current && !continuesSearch(clean);
     if (isNewSearch) {
       clearChatAndRoute();
       clearSearchContext();
     }
     // setState chưa có hiệu lực trong lượt này nên phải dùng biến cục bộ
+    const requestId = ++chatRequestId.current;
     const prevIntent: Intent = isNewSearch ? {} : intent;
     const prevTurnCount = isNewSearch ? 0 : turnCount;
 
@@ -785,28 +907,40 @@ setPlaces(detailedPlaces);
           radius_unlimited: prevIntent.radiusM === null,
           budget_is_default: prevIntent.budgetIsDefault,
           radius_is_default: prevIntent.radiusIsDefault,
+          distance_mode: prevIntent.distanceMode,
+          sort_order: prevIntent.sortOrder,
+          open_at: prevIntent.openAt,
+          preference: prevIntent.preference,
           food_name: prevIntent.foodName,
           place_name: prevIntent.placeName,
           campus: prevIntent.campus,
           budget: prevIntent.budget,
           radius_m: prevIntent.radiusM,
+          suggested_foods: isNewSearch ? [] : chatFilter.suggestedFoods,
+          pending_action: isNewSearch ? null : pendingAction,
           emotion: isNewSearch ? null : emotionCtx,
           emotion_turn: isNewSearch ? undefined : emotionTurn,
           turn_count: prevTurnCount,
         });
 
+        if (requestId !== chatRequestId.current) return;
         const nextIntent: Intent = {
           campus: result.campus as Intent["campus"],
           budgetMin: result.budget_min ?? null,
           budget: result.budget ?? null,
           radiusM: result.radius_unlimited ? null : result.radius_m ?? undefined,
+          distanceMode: result.distance_mode,
+          sortOrder: result.sort_order,
+          openAt: result.open_at,
+          preference: result.preference,
           foodName: result.food_name,
           placeName: result.place_name,
         };
 
         setIntent(nextIntent);
-        setChatFilter({ food: result.food_name ?? "", place: result.place_name ?? "" });
+        setChatFilter({ food: result.food_name ?? "", place: result.place_name ?? "", suggestedFoods: result.suggested_foods ?? [] });
         // Persist emotion context for next turn
+        setPendingAction(result.pending_action ?? null);
         setEmotionCtx(result.emotion ?? null);
         setEmotionTurn(result.emotion_turn);
         setTurnCount(result.turn_count ?? prevTurnCount + 1);
@@ -816,10 +950,37 @@ setPlaces(detailedPlaces);
         if (result.ready) {
           searchDone.current = true;
           applyIntent(nextIntent);
+
+          const activeCampus = nextIntent.campus ?? campus;
+          const origin = activeCampus === campus ? userLoc.origin : CAMPUSES[activeCampus];
+          const mergedAllergies = Array.from(
+            new Set([...allAllergies, ...mentionedAllergies, ...(result.allergies ?? [])])
+          );
+
+          try {
+            const rankedRes = await searchHeanaPlaces({
+              campus: activeCampus,
+              user_lat: origin.lat,
+              user_lng: origin.lng,
+              budget_min: result.budget_unlimited ? null : (nextIntent.budgetMin ?? null),
+              budget: result.budget_unlimited ? null : (nextIntent.budget ?? null),
+              radius_m: result.radius_unlimited ? null : (nextIntent.radiusM ?? null),
+              required_dish: nextIntent.foodName ?? null,
+              place_name: nextIntent.placeName ?? null,
+              allergies: mergedAllergies,
+              all_candidates: Boolean(result.suggested_foods?.length || nextIntent.preference || nextIntent.sortOrder || nextIntent.openAt != null || nextIntent.distanceMode === "walking"),
+            });
+            if (requestId !== chatRequestId.current) return;
+            setServerResults(rankedRes.places);
+          } catch {
+            if (requestId !== chatRequestId.current) return;
+            setServerResults(null);
+          }
+
           setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
           setActiveId(null);
           void remember(clean, {
-            campus: nextIntent.campus ?? campus,
+            campus: activeCampus,
             budget: nextIntent.budget ?? null,
             radiusM: nextIntent.radiusM ?? null,
           });
@@ -830,6 +991,7 @@ setPlaces(detailedPlaces);
 
         setIntent(result.intent);
         setChatFilter({
+          suggestedFoods: [],
           food: result.intent.foodName ?? "",
           place: result.intent.placeName ?? "",
         });
@@ -844,6 +1006,7 @@ setPlaces(detailedPlaces);
         }
       }
     } catch {
+      if (requestId !== chatRequestId.current) return;
       setTurns((t) => [
         ...t,
         { role: "bot", text: "Không thể xử lý yêu cầu. Bạn hãy kiểm tra kết nối backend." },
@@ -899,8 +1062,18 @@ setPlaces(detailedPlaces);
     } else {
       setSaved(toggleSave(user.id, placeId));
     }
-  }
+    }
 
+    async function changeName(name: string) {
+        if (!user) return;
+        if (useApi) {
+            const res = await updateNameApi(name);
+            setUser({ ...user, name: res.user.name });
+        } else {
+            const next = renameUser(user.id, name);
+            if (next) setUser(next);
+        }
+    }
   function clearMenuFiles() {
     setMenuFiles((prev) => {
       prev.forEach((m) => URL.revokeObjectURL(m.url));
@@ -956,7 +1129,7 @@ setPlaces(detailedPlaces);
       p = await saveSurveyApi(a);                     // server tính + lưu MySQL
     } else {
       p = preferenceFromChoices(a);                   // khách: không gọi API
-      setGuestPref(p);
+      guestAnswers.current = a;                     // đã lưu xong, không cần giữ nữa
     }
     setPref(p);
     return p;
@@ -1002,7 +1175,9 @@ setPlaces(detailedPlaces);
     text: ASK_ALLERGY,
     choices: [NAV.back, NAV.skip],
   });
-
+    const surveyRedoHint = user
+        ? "bấm vào ảnh đại diện ở góc phải trên cùng → Khảo sát"
+        : "menu ☰ bên trái → Khảo sát";
   function startSurvey(first: boolean, customIntro?: string) {
     pendingRandom.current = false; // khảo sát mở từ menu / lần đầu thì không tự random
     setSurveyStage("q1");
@@ -1032,7 +1207,6 @@ setPlaces(detailedPlaces);
   function skipSurvey(label: string) {
     setSurveyStage(null);
     setSurveyAns({ q1: "any", q2: null });
-    setSurveySkipped(user?.id ?? "guest"); // tải lại trang không hỏi lại
     setTurns((t) => [...t, { role: "user", text: label }]);
     if (pendingRandom.current) {
       pendingRandom.current = false;
@@ -1040,10 +1214,10 @@ setPlaces(detailedPlaces);
       suggestRandom({ pref, reset: true, echo: false });
       return;
     }
-    setTurns((t) => [
-      ...t,
-      { role: "bot", text: "Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (menu ☰ → Khảo sát)." },
-    ]);
+      setTurns((t) => [
+          ...t,
+          { role: "bot", text: `Ok, mình bỏ qua khảo sát. Bạn có thể làm lại bất cứ lúc nào (${surveyRedoHint}).` },
+      ]);
   }
 
   function pickChoice(value: string, label: string) {
@@ -1092,7 +1266,8 @@ setPlaces(detailedPlaces);
         ...t,
         {
           role: "bot",
-          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé.",
+          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé." +
+                (user ? "" : "\n\nĐăng nhập để lưu kết quả khảo sát cho các lần sau nhé!"),
         },
       ]);
     } catch (e) {
@@ -1106,7 +1281,7 @@ setPlaces(detailedPlaces);
     }
   }
 
-  async function submitContribution(e: React.FormEvent) {
+    async function submitContribution(e: React.SyntheticEvent) {
     e.preventDefault();
     if (!user) {
       setContribMsg("Cần đăng nhập để đóng góp quán.");
@@ -1124,6 +1299,13 @@ setPlaces(detailedPlaces);
     const pos = defaultLatLng(campus, contribOffsetM);
     try {
       if (useApi) {
+        const menuMeta = scanMeta
+          ? {
+            phone: scanMeta.phone.trim() || undefined,
+             hours: menuMode === "scan" ? scanMeta.hours.trim() || undefined : undefined,
+            notes: scanMeta.notes.trim() || undefined,
+          }
+          : undefined;
         // Không gửi lat/lng: server tự định vị theo địa chỉ (OpenStreetMap)
         const payload = {
           name: contribName.trim(),
@@ -1135,12 +1317,14 @@ setPlaces(detailedPlaces);
           address: contribAddress.trim(),
           hours: contribHours.trim(),
           note: contribNote.trim() || undefined,
+          menu_meta: menuMeta,
         };
+        const dishesToSend = scannedDishes.filter((d) => d.name.trim())
         if (scannedDishes.length > 0) {
           const res = await contributeWithMenu({
             ...payload,
             dishes: scannedDishes.map((d) => ({
-              name: d.name,
+              name: d.name.trim(),
               price: d.price,
               category: d.category ?? undefined,
               note: d.note ?? undefined,
@@ -1212,6 +1396,30 @@ setPlaces(detailedPlaces);
       setContribBusy(false);
     }
   }
+
+  function WelcomeGate({ onLogin, onSurvey }: { onLogin: () => void; onSurvey: () => void }) {
+    return (
+      <div className="sv-overlay" role="dialog" aria-modal="true">
+        <div className="sv-card">
+          <h3>Chào mừng đến HCMUS Ăn Gì!</h3>
+          <p className="sv-intro">
+            Làm một bài khảo sát ngắn để mình tìm quán hợp với bạn nhất. Bạn muốn bắt đầu thế nào?
+          </p>
+          <button type="button" className="sv-opt" onClick={onLogin}>
+            <strong>Đăng nhập</strong>
+            <br />
+            <span className="muted">Kết quả khảo sát được lưu cho các lần sau</span>
+          </button>
+          <button type="button" className="sv-opt" onClick={onSurvey}>
+            <strong>Khảo sát ngay</strong>
+            <br />
+            <span className="muted">Không cần tài khoản. Đăng nhập sau để lưu kết quả</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const safeActiveInfo: ApiPlaceInfo = useMemo(
     () => ({
       ...activeInfo,
@@ -1228,11 +1436,23 @@ setPlaces(detailedPlaces);
         onBack={() => setPage("home")}
         onDone={(u) => {
           setUser(u);
+          setEntered(true);
           setPage("home");
         }}
       />
     );
     }
+  if (!entered && !user) {
+    return (
+      <WelcomeGate
+        onLogin={() => setPage("login")}
+        onSurvey={() => {
+          setEntered(true);
+          startSurvey(true);
+        }}
+      />
+    );
+  }
     if (screen === "profile" && user) {
         return (
             <ProfilePage
@@ -1242,6 +1462,7 @@ setPlaces(detailedPlaces);
                 canEdit={useApi}
                 onBack={() => setScreen("chat")}
                 onAvatarChange={setAvatarUrl}
+                onNameChange={changeName}
             />
         );
     }
@@ -1257,11 +1478,13 @@ setPlaces(detailedPlaces);
             userAvatar={avatarUrl}
             onProfile={() => setScreen("profile")}
             turns={turns}
+            distanceStatus={walkingSearch ? (walkingResult?.key !== walkingKey ? "Đang tính đường đi bộ…" : walkingCandidates.length > walkingResult.distances.size ? "Một số quán chưa có dữ liệu đường đi bộ." : undefined) : undefined}
             results={ranked}
             ratings={ratings}
             onOpenPlace={(id, mode) => {
               setActiveId(id);
-              setPlaceMode(mode);
+                setPlaceMode(mode);
+                setPlaceReturn("chat");
                 setScreen("place");
                     }}
                     onSuggest={startRandomFlow}
@@ -1273,9 +1496,7 @@ setPlaces(detailedPlaces);
             onSend={(t) => void sendChat(t)}
             onLogin={() => setPage("login")}
             onLogout={() => {
-              if (useApi) logoutApi();
-              else signOut();
-              setUser(null);
+                doLogout();
             }}
             onNavigate={(to: NavTarget) => {
               if (to === "chat") return;
@@ -1294,13 +1515,13 @@ setPlaces(detailedPlaces);
             reviews={activeReviews}
             info={<PlaceInfoText place={active} info={safeActiveInfo} />}
             route={{ coords: routeCoords, meta: routeMeta, loading: routeLoading, error: routeError }}
-            onBack={() => setScreen("chat")}
+            onBack={() => setScreen(placeReturn === "classic" ? "classic" : "chat")}
             onSwitch={setPlaceMode}
             loc={userLoc}
-            onBigMap={() => {
-              setTab("list");
-              setScreen("classic");
-            }}
+            saved={saved.includes(active.id)}
+            canSave={!!user}
+            onToggleSave={() => void toggleSavedPlace(active.id)}
+            onNeedLogin={() => setPage("login")}
           />
         )}
       </>
@@ -1320,7 +1541,7 @@ setPlaces(detailedPlaces);
           </button>
           <button type="button" className="chip" title="Tải lại quán" onClick={reloadPlaces}>
             <RefreshCw size={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
-            {useApi ? "Tải từ MySQL" : "Tải quán mới"}
+            Tải quán mới
           </button>
           {user ? (
             <>
@@ -1329,9 +1550,7 @@ setPlaces(detailedPlaces);
                 className="chip"
                 type="button"
                 onClick={() => {
-                  if (useApi) logoutApi();
-                  else signOut();
-                  setUser(null);
+                    doLogout();
                 }}
               >
                 Đăng xuất
@@ -1415,15 +1634,20 @@ setPlaces(detailedPlaces);
                           ? "ds-place-card is-on"
                           : "ds-place-card"
                       }
-                     onClick={() => {
-                        setActiveId(p.id);
-                        setTimeout(() => {
-                          document.getElementById("place-detail-box")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                        }, 50);
-                      }}
+                      onClick={() => {
+                          setActiveId(p.id);
+                          setPlaceMode("detail");
+                          setPlaceReturn("classic");
+                          setScreen("place");
+                          }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") setActiveId(p.id);
-                      }}
+                         if (e.key === "Enter") {
+                           setActiveId(p.id);
+                           setPlaceMode("detail");
+                           setPlaceReturn("classic");
+                           setScreen("place");
+                              }
+                          }}
                     >
                       {/* Cột trái: Hình + Tên quán + Giá + Sao + Địa chỉ */}
                       <div className="ds-card-left">
@@ -1630,95 +1854,143 @@ setPlaces(detailedPlaces);
                 </label>
 
                 <div className="menu-scan-box">
-                  <strong>Ảnh menu</strong>
-                  <p className="muted">
-                    Menu nhiều trang? Chọn nhiều ảnh một lúc hoặc bấm chọn thêm nhiều lần (tối đa
-                    10 ảnh).
-                  </p>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    disabled={!user || !useApi || scanBusy || menuFiles.length >= 10}
-                    onChange={(e) => {
-                      const list = Array.from(e.target.files ?? []);
-                      e.target.value = "";
-                      if (list.length) void addMenuFiles(list);
-                    }}
-                  />
-                  {menuFiles.length > 0 && (
-                    <div className="thumbs">
-                      {menuFiles.map((m, i) => (
-                        <div key={m.url} className="thumb">
-                          <img src={m.url} alt={`Trang ${i + 1}`} />
-                          <span>Trang {i + 1}</span>
-                          <button
-                            type="button"
-                            className="chip"
-                            disabled={scanBusy}
-                            onClick={() => removeMenuFile(i)}
-                          >
-                            Xóa
-                          </button>
-                        </div>
-                      ))}
+                  <strong>Menu quán</strong>
+
+                  {useApi && (
+                    <div className="row wrap">
+                      <button
+                        type="button"
+                        className={menuMode === "scan" ? "chip is-on" : "chip"}
+                        onClick={() => setMenuMode("scan")}
+                      >
+                        Quét ảnh menu
+                      </button>
+                      <button
+                        type="button"
+                        className={menuMode === "manual" ? "chip is-on" : "chip"}
+                        onClick={() => setMenuMode("manual")}
+                      >
+                        Nhập thủ công / không có menu
+                      </button>
                     </div>
                   )}
-                  {menuFiles.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={scanBusy || !user || !useApi}
-                      onClick={() => void runScan()}
-                    >
-                      {scanBusy ? "Đang đọc menu…" : `Đọc menu (${menuFiles.length} ảnh)`}
-                    </button>
+
+                  {/* ---------- 1. Chế độ quét ảnh ---------- */}
+                  {menuMode === "scan" && (
+                    <>
+                      <p className="muted">
+                        Menu nhiều trang? Chọn nhiều ảnh một lúc hoặc bấm chọn thêm nhiều lần (tối đa 10 ảnh).
+                      </p>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={!user || !useApi || scanBusy || menuFiles.length >= 10}
+                        onChange={(e) => {
+                          const list = Array.from(e.target.files ?? []);
+                          e.target.value = "";
+                          if (list.length) void addMenuFiles(list);
+                        }}
+                      />
+                      {menuFiles.length > 0 && (
+                        <div className="thumbs">
+                          {menuFiles.map((m, i) => (
+                            <div key={m.url} className="thumb">
+                              <img src={m.url} alt={`Trang ${i + 1}`} />
+                              <span>Trang {i + 1}</span>
+                              <button
+                                type="button"
+                                className="chip"
+                                disabled={scanBusy}
+                                onClick={() => removeMenuFile(i)}
+                              >
+                                Xóa
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {menuFiles.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={scanBusy || !user || !useApi}
+                          onClick={() => void runScan()}
+                        >
+                          {scanBusy ? "Đang đọc menu…" : `Đọc menu (${menuFiles.length} ảnh)`}
+                        </button>
+                      )}
+                      {scanBusy && <p className="muted">Đang đọc ảnh, có thể mất vài chục giây…</p>}
+                    </>
                   )}
-                  {scanBusy && (
-                    <p className="muted">Đang đọc ảnh, có thể mất vài chục giây…</p>
-                  )}
-                  {scanMeta && (
+
+                  {/* ---------- 2. SĐT / ghi chú (dùng chung, nằm NGOÀI fragment quét) ---------- */}
+                  {(scanMeta || menuMode === "manual") && (
                     <div className="stack">
-                      <p className="muted">Thông tin đọc được (có thể sửa):</p>
+                      <p className="muted">
+                        {menuMode === "scan"
+                          ? "Thông tin đọc được (có thể sửa):"
+                          : "Thông tin thêm của quán (tùy chọn):"}
+                      </p>
                       <input
                         className="field"
                         placeholder="Số điện thoại"
-                        value={scanMeta.phone}
-                        onChange={(e) => setScanMeta({ ...scanMeta, phone: e.target.value })}
+                        value={(scanMeta ?? EMPTY_META).phone}
+                        onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), phone: e.target.value })}
                       />
-                      <input
-                        className="field"
-                        placeholder="Giờ mở ghi trên menu"
-                        value={scanMeta.hours}
-                        onChange={(e) => setScanMeta({ ...scanMeta, hours: e.target.value })}
-                      />
+                      {menuMode === "scan" && (
+                        <input
+                          className="field"
+                          placeholder="Giờ mở ghi trên menu"
+                          value={(scanMeta ?? EMPTY_META).hours}
+                          onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), hours: e.target.value })}
+                        />
+                      )}
                       <textarea
                         className="field"
                         rows={2}
                         placeholder="Ghi chú của quán (freeship, phụ thu…)"
-                        value={scanMeta.notes}
-                        onChange={(e) => setScanMeta({ ...scanMeta, notes: e.target.value })}
+                        value={(scanMeta ?? EMPTY_META).notes}
+                        onChange={(e) => setScanMeta({ ...(scanMeta ?? EMPTY_META), notes: e.target.value })}
                       />
                     </div>
                   )}
 
-                  {scannedDishes.length > 0 && (
+                  {/* ---------- 3. Gợi ý khi nhập thủ công mà chưa có món ---------- */}
+                  {menuMode === "manual" && scannedDishes.length === 0 && (
+                    <p className="muted">
+                      Quán không có menu? Bạn có thể bỏ trống, quán vẫn được lưu (nhớ nhập khoảng giá ở trên).
+                      Hoặc bấm "+ Thêm món" để tự nhập từng món.
+                    </p>
+                  )}
+
+                  {/* ---------- 4. Danh sách món (dùng chung cho quét và thủ công) ---------- */}
+                  {(scannedDishes.length > 0 || menuMode === "manual") && (
                     <div className="dish-list">
-                      <p className="hx-legend">
-                        <b>Đã đọc {scannedDishes.length} món.</b> Mỗi món gồm{" "}
-                        <b>Tên món</b>, <b>Loại</b> (nhóm trên menu, ví dụ Cơm, Nước uống,
-                        Topping) và <b>Giá (đ)</b>. Giá ghi theo nghìn đồng trên menu (ví dụ
-                        "35") được hiểu là 35.000đ. Ô viền cam là món AI chưa đọc được giá, bạn
-                        hãy nhập lại. <b>Thành phần</b> là tùy chọn, chỉ nhập nếu bạn biết; dùng
-                        để lọc dị ứng, nên hãy nhập thật chính xác. Khoảng giá của quán tự tính từ
-                        các món này.
-                      </p>
+                      {scannedDishes.length > 0 && (
+                        <p className="hx-legend">
+                          {menuMode === "scan" ? (
+                            <b>Đã đọc {scannedDishes.length} món.</b>
+                          ) : (
+                            <b>{scannedDishes.length} món.</b>
+                          )}{" "}
+                          Mỗi món gồm <b>Tên món</b>, <b>Loại</b> (nhóm trên menu, ví dụ Cơm, Nước uống,
+                          Topping) và <b>Giá (đ)</b>.
+                          {menuMode === "scan" && (
+                            <>
+                              {" "}Giá ghi theo nghìn đồng trên menu (ví dụ "35") được hiểu là 35.000đ. Ô viền
+                              cam là món AI chưa đọc được giá, bạn hãy nhập lại.
+                            </>
+                          )}{" "}
+                          <b>Thành phần</b> là tùy chọn, chỉ nhập nếu bạn biết; dùng để lọc dị ứng, nên hãy
+                          nhập thật chính xác (nếu bỏ trống, hệ thống sẽ tự suy luận). Khoảng giá của quán tự
+                          tính từ các món này nếu bạn để trống ở trên.
+                        </p>
+                      )}
 
                       {scannedDishes.map((d, i) => {
                         const patch = (p: Partial<ScannedDish>) =>
-                          setScannedDishes((prev) =>
-                            prev.map((x, j) => (j === i ? { ...x, ...p } : x)),
-                          );
+                          setScannedDishes((prev) => prev.map((x, j) => (j === i ? { ...x, ...p } : x)));
                         return (
                           <div key={i} className="hx-dish-card">
                             <div className="hx-dish-grid">
@@ -1749,18 +2021,14 @@ setPlaces(detailedPlaces);
                                   placeholder="35000"
                                   value={d.price ?? ""}
                                   onChange={(e) =>
-                                    patch({
-                                      price: e.target.value === "" ? null : Number(e.target.value),
-                                    })
+                                    patch({ price: e.target.value === "" ? null : Number(e.target.value) })
                                   }
                                 />
                               </label>
                               <button
                                 type="button"
                                 className="chip"
-                                onClick={() =>
-                                  setScannedDishes((prev) => prev.filter((_, j) => j !== i))
-                                }
+                                onClick={() => setScannedDishes((prev) => prev.filter((_, j) => j !== i))}
                               >
                                 Xóa
                               </button>
@@ -1792,9 +2060,7 @@ setPlaces(detailedPlaces);
                       <button
                         type="button"
                         className="chip"
-                        onClick={() =>
-                          setScannedDishes((prev) => [...prev, { name: "", price: null }])
-                        }
+                        onClick={() => setScannedDishes((prev) => [...prev, { name: "", price: null }])}
                       >
                         + Thêm món
                       </button>
@@ -1828,7 +2094,7 @@ setPlaces(detailedPlaces);
                 <>
                   <p className="muted">
                     Đăng nhập để lưu quán và lịch sử
-                    {useApi ? " trên MySQL." : " (localStorage)."}
+                    {useApi ? "" : " (localStorage)."}
                   </p>
                   <button className="btn-primary" type="button" onClick={() => setPage("login")}>
                     Đăng nhập / đăng ký
@@ -2065,7 +2331,7 @@ function LoginPage({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: React.FormEvent) {
+    async function submit(e: React.SyntheticEvent) {
     e.preventDefault();
     setError("");
     setBusy(true);
@@ -2118,7 +2384,7 @@ function LoginPage({
     <main className="login-page">
       <div className="login-card">
         <button type="button" className="chip" onClick={onBack}>
-          ← Về bản đồ
+          ← Về trang chính
         </button>
         <h1 className="title">HCMUS Ăn Gì</h1>
         <p className="muted">

@@ -10,9 +10,9 @@ import AlleyDirections from "./AlleyDirections";
 import AlleyContribute from "./AlleyContribute";
 import type { Directions } from "../lib/alleyApi";
 import { getApiUser } from "../lib/api";
-import type { UserLocation } from "../lib/useUserLocation";  
+import type { UserLocation } from "../lib/useUserLocation";
 import { walkMinutesFromMeters } from "../lib/geo";   
-
+import { Bookmark } from "lucide-react";
 
 export type PlaceMode = "detail" | "route";
 
@@ -33,7 +33,10 @@ type Props = {
   };
   onBack: () => void;
   onSwitch: (m: PlaceMode) => void;
-  onBigMap: () => void;
+  saved: boolean;
+  canSave: boolean;          // đã đăng nhập chưa
+  onToggleSave: () => void;
+  onNeedLogin: () => void;
 };
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
@@ -85,7 +88,7 @@ function GoogleReviews({ placeId }: { placeId: number }) {
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-  mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, onBigMap,
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -127,7 +130,16 @@ export function PlacePage({
             <p className="hx-page-sub">
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
               <span>Cách {origin.short} {place.meters} m · {walkMinutes(place.meters)} phút đi bộ</span>
-            </p>
+                      </p>
+            <button
+              type="button"
+              className={saved ? "hx-save-btn is-saved" : "hx-save-btn"}
+              aria-pressed={saved}
+              onClick={canSave ? onToggleSave : onNeedLogin}
+            >
+               <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
+               {saved ? "Đã lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+            </button>
             {info}
             <h3 className="hx-page-h3">Đánh giá</h3>
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}
@@ -190,7 +202,6 @@ export function PlacePage({
               </a>
               <a target="_blank" rel="noreferrer" href={mapsSearchUrl(place.address)}>Theo địa chỉ</a>
               <a target="_blank" rel="noreferrer" href={mapsPinUrl(place.lat, place.lng)}>Theo vị trí</a>
-              <button type="button" onClick={onBigMap}>Xem cùng các quán khác</button>
             </div>
           </div>
         )}
