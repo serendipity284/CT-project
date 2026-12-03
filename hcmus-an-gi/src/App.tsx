@@ -1985,13 +1985,6 @@ setPlaces(detailedPlaces);
               )}
               {user && (
                 <>
-                  <button
-                    type="button"
-                    className={onlySaved ? "chip is-on" : "chip"}
-                    onClick={() => setOnlySaved((v) => !v)}
-                  >
-                    {onlySaved ? "Đang xem quán đã lưu" : "Chỉ hiện quán đã lưu"}
-                  </button>
                   <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
                   {savedPlaces.length === 0 && (
                     <p className="muted">Chưa lưu quán nào. Mở một quán và bấm biểu tượng dấu trang.</p>
