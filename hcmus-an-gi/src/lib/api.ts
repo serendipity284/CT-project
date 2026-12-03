@@ -118,6 +118,7 @@ export async function fetchReviews(placeId?: number) {
       place_id: number;
       rating: number;
       body: string;
+      moderation_status?: "clean" | "spam" | "toxic";
       created_at: string;
       author_name: string;
     }[]
@@ -125,7 +126,7 @@ export async function fetchReviews(placeId?: number) {
 }
 
 export async function postReview(placeId: number, rating: number, body: string) {
-  return req<{ ok: boolean }>("/reviews", {
+  return req<{ ok: boolean; moderation_status: "clean" | "spam" | "toxic" }>("/reviews", {
     method: "POST",
     body: JSON.stringify({ place_id: placeId, rating, body }),
   });

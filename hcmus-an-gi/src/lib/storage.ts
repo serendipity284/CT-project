@@ -1,11 +1,12 @@
 /** Lưu local (demo không cần backend). Thay bằng API khi có MySQL. */
-
+export type ModerationStatus = "clean" | "spam" | "toxic";
 export type Review = {
   id: number;
   placeId: number;
   authorName: string;
   rating: number;
   body: string;
+  moderationStatus?: ModerationStatus;
   createdAt: string;
 };
 
@@ -133,10 +134,22 @@ export function getReviews(): Review[] {
   return read<Review[]>(K.reviews, []);
 }
 
+function classifyReviewOffline(text: string): ModerationStatus {
+  const low = text.trim().toLowerCase();
+  if (/(đm|dm|vcl|vl|cc|đéo|deo|lồn|lon|cặc|cac|ngu|chó|súc vật|mất dạy|khốn nạn|lừa đảo)/i.test(low)) {
+    return "toxic";
+  }
+  if (/(https?:\/\/|www\.|\.com|\.vn|0\d{9,10}|(.)\1{4,})/i.test(low) || low.replace(/[^a-zA-ZÀ-ỹ]/g, "").length < 2) {
+    return "spam";
+  }
+  return "clean";
+}
+
 export function addReview(input: Omit<Review, "id" | "createdAt">): Review[] {
   const list = getReviews();
   const row: Review = {
     ...input,
+    moderationStatus: input.moderationStatus ?? classifyReviewOffline(input.body),
     id: Date.now(),
     createdAt: new Date().toISOString(),
   };

@@ -112,8 +112,8 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 
 @app.on_event("startup")
-def ensure_avatar_column():
-    """Tự thêm cột users.avatar_url nếu DB cũ chưa có."""
+def ensure_review_moderation_column():
+    """Tự thêm cột reviews.moderation_status nếu DB chưa có."""
     try:
         conn = mysql.connector.connect(**MYSQL)
     except mysql.connector.Error:
@@ -122,11 +122,13 @@ def ensure_avatar_column():
     try:
         cur.execute(
             "SELECT COUNT(*) FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='users' AND COLUMN_NAME='avatar_url'",
+            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='reviews' AND COLUMN_NAME='moderation_status'",
             (MYSQL["database"],),
         )
         if cur.fetchone()[0] == 0:
-            cur.execute("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(500) NULL AFTER name")
+            cur.execute(
+                "ALTER TABLE reviews ADD COLUMN moderation_status VARCHAR(20) NOT NULL DEFAULT 'clean' AFTER body"
+            )
             conn.commit()
     finally:
         cur.close()
@@ -748,6 +750,73 @@ class ReviewIn(BaseModel):
     body: str = Field(min_length=4, max_length=500)
 
 
+_TOXIC_WORDS = {
+    "đm", "dm", "đkm", "dkm", "vcl", "vl", "cc", "cl", "đéo", "deo", "lồn", "lon",
+    "cặc", "cac", "buồi", "buoi", "ngu", "chó", "súc vật", "suc vat", "mất dạy",
+    "mat day", "khốn nạn", "khon nan", "lừa đảo", "lua dao", "cút", "cut", "chết tiệt",
+}
+_SPAM_PATTERNS = [
+    r"(https?://|www\.|\.com\b|\.vn\b|\.net\b|t\.me/|zalo\.me/)",  # link quảng cáo
+    r"(0\d{9,10}|\+84\d{9,10})",                                  # số điện thoại
+    r"(.)\1{4,}",                                                  # lặp 1 ký tự >= 5 lần (vd: aaaaa)
+    r"^[^a-zA-ZÀ-ỹ0-9]+$",                                         # chỉ toàn ký tự đặc biệt/emoji
+]
+
+def classify_review_moderation(text: str) -> str:
+    """Trả về 'clean' | 'spam' | 'toxic' (Tầng 1: Rule/Regex -> Tầng 2: Gemini Flash)."""
+    raw = text.strip()
+    low = raw.lower()
+
+    # Tầng 1: Lọc nhanh Toxic & Spam rõ ràng
+    tokens = set(re.findall(r"\w+", low))
+    if (tokens & _TOXIC_WORDS) or any(w in low for w in ("súc vật", "mất dạy", "khốn nạn", "lừa đảo")):
+        return "toxic"
+
+    for pat in _SPAM_PATTERNS:
+        if re.search(pat, low):
+            return "spam"
+
+    # Chuỗi vô nghĩa toàn phụ âm kiểu "asdfghjkl" hoặc toàn số "123456"
+    letters = re.sub(r"[^a-zA-ZÀ-ỹ]", "", low)
+    if len(letters) < 2:
+        return "spam"
+
+    # Tầng 2: Gọi Gemini phân loại ngữ nghĩa (nếu có GEMINI_API_KEY)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key:
+        prompt = (
+            "Phân loại bình luận đánh giá quán ăn sau đây thành ĐÚNG 1 nhãn: CLEAN, SPAM hoặc TOXIC.\n"
+            "- CLEAN: Nhận xét về món ăn, giá cả, phục vụ, không gian (LƯU Ý: chê quán dở, mặn, mắc, phục vụ chậm, dơ vẫn là CLEAN).\n"
+            "- SPAM: Quảng cáo, chứa link/SĐT, ký tự vô nghĩa, nội dung không liên quan đến ăn uống.\n"
+            "- TOXIC: Chửi thề, xúc phạm nhân phẩm, thù ghét, đe dọa.\n"
+            "Chỉ trả lời đúng 1 từ: CLEAN hoặc SPAM hoặc TOXIC.\n"
+            f"Bình luận: {raw}"
+        )
+        try:
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                json={"contents": [{"parts": [{"text": prompt}]}]},
+                timeout=5.0,
+            )
+            if r.status_code == 200:
+                ans = (
+                    r.json()
+                    .get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                    .lower()
+                )
+                for label in ("toxic", "spam", "clean"):
+                    if label in ans:
+                        return label
+        except Exception:
+            pass
+
+    return "clean"
+
+
 @app.get("/reviews")
 def list_reviews(place_id: Optional[int] = None):
     conn = get_conn()
@@ -755,14 +824,18 @@ def list_reviews(place_id: Optional[int] = None):
     try:
         if place_id:
             cur.execute(
-                "SELECT r.id, r.place_id, r.rating, r.body, r.created_at, u.name AS author_name "
+                "SELECT r.id, r.place_id, r.rating, r.body, "
+                "COALESCE(r.moderation_status, 'clean') AS moderation_status, "
+                "r.created_at, u.name AS author_name "
                 "FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.place_id = %s "
                 "ORDER BY r.id DESC LIMIT 50",
                 (place_id,),
             )
         else:
             cur.execute(
-                "SELECT r.id, r.place_id, r.rating, r.body, r.created_at, u.name AS author_name "
+                "SELECT r.id, r.place_id, r.rating, r.body, "
+                "COALESCE(r.moderation_status, 'clean') AS moderation_status, "
+                "r.created_at, u.name AS author_name "
                 "FROM reviews r JOIN users u ON u.id = r.user_id ORDER BY r.id DESC LIMIT 100"
             )
         return cur.fetchall()
@@ -773,15 +846,18 @@ def list_reviews(place_id: Optional[int] = None):
 
 @app.post("/reviews")
 def add_review(body: ReviewIn, user: dict = Depends(verified_user)):
+    clean_body = body.body.strip()
+    status = classify_review_moderation(clean_body)
     conn = get_conn()
     cur = conn.cursor()
     try:
         cur.execute(
-            "INSERT INTO reviews (place_id, user_id, rating, body) VALUES (%s, %s, %s, %s)",
-            (body.place_id, user["id"], body.rating, body.body.strip()),
+            "INSERT INTO reviews (place_id, user_id, rating, body, moderation_status) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (body.place_id, user["id"], body.rating, clean_body, status),
         )
         conn.commit()
-        return {"ok": True}
+        return {"ok": True, "moderation_status": status}
     finally:
         cur.close()
         conn.close()

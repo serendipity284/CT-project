@@ -86,7 +86,7 @@ import {
 } from "./lib/storage";
 
 import { ChatHome, type NavTarget } from "./components/ChatHome";
-import { PlacePage, type PlaceMode } from "./components/PlacePage";
+import { PlacePage, ModerationBadge, type PlaceMode } from "./components/PlacePage";
 
 // import { PlaceListView } from "./components/PlaceListView";
 
@@ -379,6 +379,7 @@ setPlaces(detailedPlaces);
           authorName: r.author_name,
           rating: r.rating,
           body: r.body,
+          moderationStatus: r.moderation_status ?? "clean",
           createdAt: String(r.created_at),
         })),
       );
@@ -1376,6 +1377,37 @@ setPlaces(detailedPlaces);
               setTab("list");
               setScreen("classic");
             }}
+            onSubmitReview={
+              user
+                ? async (rating, text) => {
+                    if (useApi) {
+                      const res = await apiPostReview(active.id, rating, text);
+                      const revs = await apiFetchReviews();
+                      setReviews(
+                        revs.map((r) => ({
+                          id: r.id,
+                          placeId: r.place_id,
+                          authorName: r.author_name,
+                          rating: r.rating,
+                          body: r.body,
+                          moderationStatus: r.moderation_status ?? "clean",
+                          createdAt: String(r.created_at),
+                        })),
+                      );
+                      return res.moderation_status;
+                    } else {
+                      const next = addReview({
+                        placeId: active.id,
+                        authorName: user.name,
+                        rating,
+                        body: text,
+                      });
+                      setReviews(next);
+                      return next[0]?.moderationStatus ?? "clean";
+                    }
+                  }
+                : undefined
+            }
           />
         )}
       </>
@@ -2020,9 +2052,10 @@ setPlaces(detailedPlaces);
                 Đánh giá:{" "}
                 {activeReviews.length ? `${avg.toFixed(1)}/5 · ${activeReviews.length}` : "chưa có"}
               </p>
-              {activeReviews.slice(0, 3).map((r) => (
+              {activeReviews.slice(0, 5).map((r) => (
                 <p key={r.id} className="review">
-                  <strong>{r.authorName}</strong> · {r.rating}/5 — {r.body}
+                  <strong>{r.authorName}</strong> · {r.rating}/5
+                  <ModerationBadge status={r.moderationStatus} /> — {r.body}
                 </p>
               ))}
               {user && (
@@ -2041,6 +2074,7 @@ setPlaces(detailedPlaces);
                             authorName: r.author_name,
                             rating: r.rating,
                             body: r.body,
+                            moderationStatus: r.moderation_status ?? "clean",
                             createdAt: String(r.created_at),
                           })),
                         );
