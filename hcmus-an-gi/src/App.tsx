@@ -1453,6 +1453,10 @@ setPlaces(detailedPlaces);
             onBack={() => setScreen(placeReturn === "classic" ? "classic" : "chat")}
             onSwitch={setPlaceMode}
             loc={userLoc}
+            saved={saved.includes(active.id)}
+            canSave={!!user}
+            onToggleSave={() => void toggleSavedPlace(active.id)}
+            onNeedLogin={() => setPage("login")}
           />
         )}
       </>
