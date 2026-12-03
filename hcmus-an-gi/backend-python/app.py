@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from pathlib import Path
 from threading import Event, Thread
 
@@ -48,6 +48,9 @@ ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH, override=True)
 
 from auth_deps import current_user, verified_user
+from input_understanding.translation import translate_for_regex
+from input_understanding.search_modifiers import search_modifiers, ordinal_choice
+from input_understanding.schemas import ExtractedIntent
 from input_understanding.extractor import extract_intent
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
@@ -673,6 +676,9 @@ def firebase_login(body: FirebaseIn):
                          "avatar_url": avatar_url, "email_verified": ev}}
     finally:
         cur.close(); conn.close()
+_catalog_names: dict[str, tuple[str, ...]] = {}
+
+
 @app.get("/places")
 def list_places(
    campus: str = "q5",
@@ -728,6 +734,10 @@ def list_places(
         cur.close()
         conn.close()
 
+    if budget is None and not food_target:
+        _catalog_names[campus] = tuple({row["name"] for row in rows} |
+                                       {name for menu in dish_names.values() for name in menu})
+
     out = []
     for p in rows:
         lat, lng = float(p["lat"]), float(p["lng"])
@@ -750,33 +760,6 @@ def list_places(
                 "dish_names": dish_names.get(p["id"], []),
             }
         )
-#Auto relax 
-    if len(out) == 0 and radius_m is not None:
-         for p in rows:
-                lat, lng = float(p["lat"]), float(p["lng"])
-                meters = haversine(origin["lat"], origin["lng"], lat, lng)
-        
-                
-                if meters > radius_m*1.20:
-                    continue
-                out.append(
-                    {
-                        "id": p["id"],
-                        "name": p["name"],
-                        "campus": p["campus"],
-                        "lat": lat,
-                        "lng": lng,
-                        "price_min": int(p["price_min"]), 
-                        "price_max": int(p["price_max"]),
-                        "cuisine": p["cuisine"],
-                        "address": p["address"],
-                        "hours": p["hours"],
-                        "meters": round(meters),
-                        "dish_names": dish_names.get(p["id"], []),
-                    }
-                )
-
-
     out.sort(key=lambda x: x["meters"])
     return out
 
@@ -946,81 +929,67 @@ class ChatBody(BaseModel):
     cuisine: Optional[str] = None
     keywords: list[str] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)  # <-- THÊM DÒNG NÀY
+    suggested_foods: list[str] = Field(default_factory=list)
+    distance_mode: Literal["radius", "walking"] = "radius"
+    sort_order: Optional[Literal["near", "price_asc", "price_desc"]] = None
+    open_at: Optional[int] = Field(default=None, ge=0, lt=1440)
+    pending_action: Optional[Literal["confirm_emotion_search"]] = None
     # Emotion context
     emotion: Optional[dict] = None
     emotion_turn: Optional[int] = None
     turn_count: Optional[int] = None
 
 
-def _build_emotion_reply(intent: dict) -> Optional[str]:
+def _build_emotion_reply(intent: dict) -> tuple[Optional[str], list[str]]:
     """
     Tạo câu trả lời cảm xúc nếu intent là emotion_based_food_suggestion.
     Trả về None nếu không cần trả lời cảm xúc.
     """
     emotion = intent.get("emotion")
     if not emotion or not isinstance(emotion, dict):
-        return None
+        return None, []
 
     category = emotion.get("category")
-    wants_food = emotion.get("wants_food_suggestion", False)
 
-    # Map cảm xúc → gợi ý món ăn phù hợp (không bịa quán)
     suggestions = {
-        "sadness": (
-            "Mình hiểu cảm giác buồn không dễ chịu chút nào 🥺 "
-            "Những lúc này, món ăn ấm áp như cháo, súp, hoặc một tô phở thường giúp cảm thấy dễ chịu hơn. "
-            "Bạn muốn mình tìm quán gần trường không?"
-        ),
-        "stress": (
-            "Deadline căng thẳng thật 😮‍💨 "
-            "Bạn nên ăn gì đó nhẹ nhàng để nạp năng lượng — cháo, bún, hoặc cơm bình thường đều ổn. "
-            "Muốn mình tìm quán phù hợp không?"
-        ),
-        "tiredness": (
-            "Mệt rồi thì cần ăn ngon để lấy lại sức 💪 "
-            "Món có nhiều chất như cơm, bún bò, hoặc phở sẽ giúp bạn tỉnh táo hơn. "
-            "Bạn muốn tìm quán nào không?"
-        ),
-        "happiness": (
-            "Vui quá thì phải ăn gì ngon chứ 🎉 "
-            "Bạn thử đồ ăn đặc sản hoặc quán nổi tiếng gần trường xem sao? "
-            "Nói cho mình biết ngân sách và khu vực, mình tìm cho nhé!"
-        ),
-        "celebration": (
-            "Chúc mừng bạn 🥳 Dịp đặc biệt thì xứng đáng được ăn ngon! "
-            "Bạn muốn đặc sản hay món bình thường? Và ở cơ sở nào?"
-        ),
-        "boredom": (
-            "Chán ăn cơm mãi rồi hả 😄 "
-            "Thử đổi sang bún, phở, bánh mì, hay đồ ăn vặt xem sao? "
-            "Mình có thể tìm quán mới gần đây cho bạn!"
-        ),
-        "comfort": (
-            "Muốn ăn gì đó nhẹ nhàng dễ chịu á 🍲 "
-            "Cháo, súp, hoặc bún riêu thường là lựa chọn tốt. "
-            "Bạn muốn mình tìm quán không?"
-        ),
+        "sadness": ("Ngày buồn thế này, một tô phở nóng hay chút súp nghe cũng dễ chịu.", ["phở", "súp"]),
+        "stress": ("Chạy deadline căng thật. Bạn có thể thử một tô bún hoặc một phần cơm cho bữa này.", ["bún", "cơm"]),
+        "tiredness": ("Mệt rồi thì mình nghĩ tới món dễ ăn như phở hoặc cơm nóng.", ["phở", "cơm"]),
+        "happiness": ("Vui vậy thì thử bánh xèo để đổi vị nha!", ["bánh xèo"]),
+        "celebration": ("Chúc mừng bạn nhé! Một bữa lẩu nghe hợp với dịp tự thưởng này.", ["lẩu"]),
+        "boredom": ("Nếu muốn đổi vị một chút, bạn thử bánh mì hoặc một tô bún nhé.", ["bánh mì", "bún"]),
+        "comfort": ("Nếu muốn ăn gì ấm bụng, bạn thử cháo hoặc súp nhé.", ["cháo", "súp"]),
     }
+    return suggestions.get(category, (None, []))
 
-    if wants_food and category in suggestions:
-        return suggestions[category]
 
-    # Cảm xúc nhận ra nhưng chưa hỏi về ăn uống
-    empathy = {
-        "sadness": "Mình nghe thấy bạn đang buồn 🥺 Nếu muốn ăn gì đó để cảm thấy tốt hơn, bảo mình nhé!",
-        "stress": "Stress thật rồi 😮‍💨 Nếu muốn tìm chỗ ăn để thư giãn, mình sẵn sàng giúp!",
-        "tiredness": "Nghỉ ngơi chút đi nhé 😴 Nếu muốn ăn gì đó lấy sức, bảo mình!",
-        "happiness": "Vui ghê! 😊 Muốn tìm quán ăn không?",
-        "celebration": "Chúc mừng bạn! 🎊 Muốn đi ăn gì để ăn mừng không?",
-        "boredom": "Chán ăn rồi à 😄 Muốn mình gợi ý đổi món không?",
-        "comfort": "Muốn ăn gì nhẹ nhàng à? Bảo mình nhé!",
-    }
 
-    return empathy.get(category)
+def _resolve_search_offer(message: str):
+    """Return the decision and any search details following a confirmation."""
+    clean = unicodedata.normalize("NFC", message).strip().rstrip(".!? ").strip()
+    normalized = normalize_text(clean)
+    polite = r"(?:\s+(?:a|nhe|nha|di|luon))*"
+    if re.fullmatch(r"(?:khong(?: muon| can)?|ko|k|thoi|khoi|no(?: thanks)?|nope)" + polite, normalized):
+        return "decline", ""
+    replacement = re.match(r"^(?:khong|ko|k|thoi)\s*[,;:]\s*(?=\S)", normalized)
+    if replacement:
+        return "replace", clean[replacement.end():]
+    yes = r"(?:(?:minh|toi)\s+)?(?:co|muon|yes|yeah|yep|sure|ok(?:ay)?|dong y|duoc|u|uh|vang|da)" + polite
+    if re.fullmatch(yes, normalized):
+        return "accept", ""
+    details = r"(?:find|within|under|over|at|tim|an|o|q5|quan 5|lang|voi|trong|ban kinh|cach|pham vi|duoi|tren|tu|tam|khoang|toi da|toi thieu|it nhat|ngan sach|gia)\b|[<>≤≥\d]"
+    prefix = re.match(yes + rf"(?:\s*[,!:]\s*|\s+(?={details}))", normalized)
+    if prefix:
+        return "accept", clean[prefix.end():]
+    return None, clean
 
 
 @app.post("/chat")
 def chat(body: ChatBody):
+    return _chat_turn(body, regex_only=False)
+
+
+def _chat_turn(body: ChatBody, *, regex_only: bool):
 
     previous = {
         "campus": body.campus,
@@ -1043,15 +1012,74 @@ def chat(body: ChatBody):
         "allergies": list(body.allergies)
     }
 
-    normalized_message = normalize_text(body.message)
+    decision, message = (None, body.message)
+    if body.pending_action:
+        decision, message = _resolve_search_offer(body.message)
+    # A radius refines the offered dishes. Parse it separately so neither the model
+    # nor the fallback can mistake "trong vòng" for the name of a replacement dish.
+    offer_radius = None
+    if body.suggested_foods:
+        message = unicodedata.normalize("NFC", message)
+        distance = re.search(
+            r"(?<!\w)(?:(?:(?:voi|chi|o) )?(?:trong(?: vong| pham vi| khoang cach| ban kinh)?|ban kinh|khoang cach|cach(?: truong)?|pham vi)\s+)?"
+            r"(?:(?:duoi|toi da|khoang|tam)\s+)?\d+(?:[.,]\d+)?\s*(?:km|met|m)\b", normalize_text(message),
+        )
+        if distance:
+            offer_radius = parse_radius(distance[0])
+            message = (message[:distance.start()] + " " + message[distance.end():]).strip(" ,.!?")
+            if normalize_text(message) in ("nhe", "nha", "thoi", "a"):
+                message = ""
+            if body.pending_action:
+                decision = decision or "accept"
+    choice = ordinal_choice(message, body.suggested_foods) if body.suggested_foods else None
+    if choice == "":
+        return {**body.model_dump(exclude={"message"}), "ready": False,
+                "reply": "Bạn chọn giúp mình một trong các món: " + ", ".join(body.suggested_foods) + " nhé."}
+    message, modifiers = search_modifiers(message)
+    if body.pending_action and (choice or CAMPUS_Q5.search(normalize_text(message)) or CAMPUS_LANG.search(normalize_text(message))):
+        decision = decision or "accept"
+    if decision:
+        previous.update(emotion=None, emotion_turn=None)
+    distance_mode = modifiers.get("distance_mode", body.distance_mode)
+    sort_order = modifiers.get("sort_order", body.sort_order)
+    open_at = modifiers.get("open_at", body.open_at)
+    food_options = []
+    generated_foods = []
+    generated_reply = None
+    pending_action = None
+    normalized_message = normalize_text(message)
     unlimited = {f"{key}_unlimited": True for key, pattern in UNLIMITED_PATTERNS.items()
                  if pattern.search(normalized_message)}
-    try:
-        extracted = extract_intent(body.message, previous)
-        extracted = validate_intent(extracted)
-        intent = merge_context(previous, extracted.model_copy(update=unlimited))
+    if not regex_only:
+        try:
+            extracted = ExtractedIntent() if (decision or modifiers or offer_radius is not None) and not message else extract_intent(message, previous)
+            extracted = validate_intent(extracted)
+            food_options = extracted.food_options
+            if "sort_order" not in modifiers and extracted.sort_order:
+                sort_order = extracted.sort_order
+            if "open_at" not in modifiers and extracted.open_at is not None:
+                open_at = extracted.open_at
+            if extracted.emotion and extracted.reply:
+                candidate = extracted.reply.strip()
+                if 0 < len(candidate) <= 500 and "?" not in candidate:
+                    generated_foods = list(dict.fromkeys(
+                        food.strip() for food in extracted.suggested_foods
+                        if food.strip() and re.search(
+                            r"(?<!\w)" + re.escape(food.strip()) + r"(?!\w)", candidate, re.I
+                        )
+                    ))[:2]
+                    if generated_foods:
+                        generated_reply = candidate
+            intent = merge_context(previous, extracted.model_copy(update=unlimited))
 
-    except Exception as e:
+        except Exception as exc:
+            print(f"[INPUT UNDERSTANDING ERROR] {type(exc).__name__}")
+            names = [body.food_name, body.place_name, *body.suggested_foods]
+            for catalog in _catalog_names.values():
+                names.extend(catalog)
+            translated = translate_for_regex(body.message, names)
+            return _chat_turn(body.model_copy(update={"message": translated}), regex_only=True)
+    else:
         # Fallback nhận diện dị ứng (khi Gemini offline)
         intent = previous.copy()
         merged_all = list(intent.get("allergies") or [])
@@ -1061,17 +1089,12 @@ def chat(body: ChatBody):
             r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
             r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
         ):
-            for m in re.finditer(pat, body.message.lower()):
+            for m in re.finditer(pat, message.lower()):
                 for part in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", m.group(1)):
                     clean_p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", part).strip()
                     if 1 <= len(clean_p) <= 30 and clean_p not in merged_all:
                         merged_all.append(clean_p)
         intent["allergies"] = merged_all
-        print(
-            f"[INPUT UNDERSTANDING ERROR] "
-            f"{type(e).__name__}: {e}"
-        )
-
         # Chuyển văn bản về dạng không dấu để Regex dễ nhận diện
 
         # Giữ lại ngữ cảnh trước đó
@@ -1083,8 +1106,8 @@ def chat(body: ChatBody):
             intent["campus"] = "lang"
 
         # Nhận diện ngân sách – dùng normalizer (hỗ trợ 200000, 200k, v.v.)
-        food_res = fallback_extract_food(body.message)
-        budget_message = body.message
+        food_res = fallback_extract_food(message)
+        budget_message = message
         if food_res.place_name:
             budget_message = budget_message.replace(food_res.place_name, "", 1)
         low, high = parse_budget_bounds(normalize_text(budget_message))
@@ -1092,7 +1115,10 @@ def chat(body: ChatBody):
         radius = parse_radius(normalized_message)
 
         # Fallback nhận diện món ăn (Food Understanding - không dùng danh sách cứng)
-        if food_res.food_name:
+        budget_only = decision == "accept" and (low is not None or high is not None) and re.match(
+            r"^(?:duoi|tren|tu|tam|khoang|toi da|toi thieu|it nhat|ngan sach|gia)\b|^[<>≤≥\d]", normalized_message
+        ) and not re.search(r"\b(?:tim|an|mon|quan)\b", normalized_message)
+        if food_res.food_name and not budget_only:
             intent["food_name"] = food_res.food_name
         if food_res.place_name:
             intent["place_name"] = food_res.place_name
@@ -1100,7 +1126,7 @@ def chat(body: ChatBody):
             intent["preference"] = food_res.preference
 
         # Fallback nhận diện cảm xúc (khi Gemini offline)
-        low_msg = body.message.lower()
+        low_msg = re.sub(r"\b(?:không|khong|ko|chẳng|chưa)\s+(?:còn\s+)?(?:buồn|buon|vui|mệt|met|stress|chán|chan)\b", "", message.lower())
         emo_cat = None
         if any(w in low_msg for w in ("stress", "căng thẳng", "cang thang", "áp lực", "ap luc", "deadline")):
             emo_cat = "stress"
@@ -1118,13 +1144,27 @@ def chat(body: ChatBody):
         turn = (previous.get("turn_count") or 0) + 1
         intent["turn_count"] = turn
 
-        if emo_cat:
+        if emo_cat and not re.search(r"\btim\b", normalized_message):
             wants_food = any(w in low_msg for w in ("ăn", "an", "món", "mon", "quán", "quan", "gợi ý", "goi y"))
             intent["intent"] = "emotion_based_food_suggestion"
             intent["emotion"] = {"category": emo_cat, "confidence": 0.85, "wants_food_suggestion": wants_food}
             intent["emotion_turn"] = turn
 
         merge_limits(intent, {"budget_min": low, "budget": high, "radius_m": radius, **unlimited})
+
+    if offer_radius is not None:
+        merge_limits(intent, {"radius_m": offer_radius})
+    if "group_bounds" in modifiers:
+        low, high = modifiers["group_bounds"]
+        merge_limits(intent, {"budget_min": low, "budget": high})
+    if "preference" in modifiers:
+        intent["preference"] = modifiers["preference"]
+    if re.search(r"\b(?:tim|kiem)\b", normalized_message) and re.search(r"\b(?:khong|ko|chang) (?:con )?(?:buon|met|vui|stress|chan)\b", normalized_message):
+        intent.update(intent="search_food", emotion=None)
+    if choice:
+        intent["food_name"] = choice
+    elif modifiers and normalize_text(intent.get("food_name") or "") in ("mon", "quan", "tim mon", "tim quan"):
+        intent["food_name"] = previous.get("food_name")
 
     # --- Guardrail kiểm tra chất vi lượng / phụ gia không thể xác minh ---
     raw_allergies = intent.get("allergies") or []
@@ -1163,18 +1203,38 @@ def chat(body: ChatBody):
     food_display = intent.get("food_name") or ""
 
     # Trường hợp emotion-based: trả lời cảm xúc nếu không đủ thông tin tìm kiếm
-    emotion_reply = _build_emotion_reply(intent)
+    emotion_reply, fallback_foods = _build_emotion_reply(intent)
+    suggested_foods = body.suggested_foods
+    if food_display or decision in ("decline", "replace"):
+        suggested_foods = []
+    raw_food = fallback_extract_food(message).food_name if re.search(r"\b(hoặc|hoac|hay)\b", message, re.I) else None
+    if raw_food:
+        alternatives = re.split(r"\s+(?:hoặc|hoac|hay)\s+", raw_food, flags=re.I)
+        if len(alternatives) > 1:
+            food_options = alternatives
+    if food_options and not choice:
+        suggested_foods = list(dict.fromkeys(dish.strip() for dish in food_options if dish.strip()))
+        intent["food_name"] = None
+        food_display = ""
+    search_dishes = food_display or " hoặc ".join(suggested_foods)
 
-    if detected_intent == "emotion_based_food_suggestion" and emotion_reply and not intent.get("place_name"):
-        reply = emotion_reply
+    if (detected_intent == "other" and not emotion_reply and not modifiers and not decision) or re.search(r"\b(?:thoi tiet|troi co mua|du bao mua)\b", normalized_message):
+        reply = "Mình có thể giúp bạn tìm món hoặc quán ăn gần trường. Bạn muốn ăn gì?"
+        ready = False
+    elif decision == "decline":
+        reply = "Ừ, mình dừng tìm quán ở đây nhé."
+        ready = False
+    elif not decision and detected_intent == "emotion_based_food_suggestion" and emotion_reply and not intent.get("place_name"):
+        reply = (generated_reply or emotion_reply) + " Mình tìm quán gần trường cho bạn nhé?"
+        suggested_foods = generated_foods if generated_reply else fallback_foods
+        if suggested_foods:
+            intent["food_name"] = None
+        pending_action = "confirm_emotion_search"
         ready = False
 
     elif not intent.get("campus") and not intent.get("place_name"):
-        # Nếu có cảm xúc, hỏi kèm theo ngữ cảnh cảm xúc
-        if emotion_reply:
-            reply = emotion_reply
-        elif food_display:
-            reply = f"Bạn muốn tìm {food_display} ở cơ sở Quận 5 hay Làng Đại học?"
+        if search_dishes:
+            reply = f"Bạn muốn tìm {search_dishes} ở cơ sở Quận 5 hay Làng Đại học?"
         else:
             reply = "Bạn muốn tìm quán ở cơ sở Quận 5 hay Làng Đại học?"
         ready = False
@@ -1189,16 +1249,21 @@ def chat(body: ChatBody):
 
     else:
         details = []
-        if food_display:
-            details.append(f"món {food_display}")
+        if search_dishes:
+            details.append(f"món {search_dishes}")
         if intent.get("place_name"):
             details.append(f"quán {intent['place_name']}")
         if intent.get("campus") in CAMPUSES:
             campus_label = "Quận 5" if intent["campus"] == "q5" else "Làng Đại học"
             details.append(f"khu vực {campus_label}")
         if intent.get("preference"):
-            details.append(f"sở thích {intent['preference']}")
-        radius_label = "bán kính mặc định" if intent.get("radius_is_default") else "bán kính"
+            preference_label = {"khong_cay": "không cay", "it_cay": "ít cay", "thanh_dam": "thanh đạm"}.get(intent["preference"], intent["preference"])
+            details.append(f"sở thích {preference_label}")
+        if open_at is not None:
+            details.append(f"mở cửa lúc {open_at // 60:02d}:{open_at % 60:02d}")
+        if sort_order:
+            details.append({"near": "ưu tiên gần nhất", "price_asc": "giá thấp nhất trước", "price_desc": "giá cao nhất trước"}[sort_order])
+        radius_label = "quãng đường đi bộ" if distance_mode == "walking" else "bán kính"
         if intent.get("budget_unlimited"):
             details.append("không giới hạn giá")
         else:
@@ -1217,11 +1282,18 @@ def chat(body: ChatBody):
             details.append(f"{radius_label} {intent['radius_m']} m")
         reply = "Mình đã ghi nhận " + ", ".join(details) + "."
         ready = True
+        if "group_bounds" in modifiers:
+            reply += " Ngân sách tính theo mỗi người."
         if normalized_allergies:
             details.append(f"tránh dị ứng {', '.join(normalized_allergies)}")
 
     return {
         "ready": ready,
+        "distance_mode": distance_mode,
+        "sort_order": sort_order,
+        "open_at": open_at,
+        "pending_action": pending_action,
+        "suggested_foods": suggested_foods,
         "campus": intent.get("campus"),
         "budget_min": intent.get("budget_min"),
         "budget": intent.get("budget"),

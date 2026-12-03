@@ -91,6 +91,7 @@ class ChatResponse(BaseModel):
 # ------------------------------------------------------------
 
 class SearchRequest(BaseModel):
+    all_candidates: bool = False
     campus: Optional[Literal["q5", "lang"]] = None
     budget_min: Optional[int] = None
     budget: Optional[int] = None

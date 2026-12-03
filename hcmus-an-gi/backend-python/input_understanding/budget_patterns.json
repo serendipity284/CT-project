@@ -1,7 +1,7 @@
 {
   "amount": "(\\d+(?:[.,]\\d+)*)(?:\\s*(trieu|tr|nghin|ngan|k|vnd|dong|d|₫)\\b)?(?![\\w.,]*\\d|\\w|\\s*(?:km|met|m|nguoi|sao|diem)\\b)",
-  "minimum": "(?:\\b(?:toi thieu|it nhat|khong duoi|tu|tren|(?<!nho )hon|min)|>=?|≥)\\s*",
-  "maximum": "(?:\\b(?:toi da|nhieu nhat|khong qua|khong vuot qua|(?<!khong )duoi|nho hon|max)|<=?|≤)\\s*",
+  "minimum": "(?:\\b(?:at least|minimum|toi thieu|it nhat|khong duoi|tu|tren|(?<!nho )hon|min)|>=?|≥)\\s*",
+  "maximum": "(?:\\b(?:at most|maximum|toi da|nhieu nhat|khong qua|khong vuot qua|(?<!khong )duoi|nho hon|max)|<=?|≤)\\s*",
   "range": "\\s*(?:[-–—]|den|toi)\\s*",
   "above": "\\s*(?:tro len|do len)\\b"
 }
