@@ -1139,10 +1139,11 @@ const detailedPlaces = await Promise.all(
   const NAV = {
     back: { label: "← Đổi câu trước", value: "__back" },
     skip: { label: "Bỏ qua lúc này", value: "__skip" },
+    none: { label: "Không", value: "__none" },
   };
 
-  const ASK_ALLERGY =
-    'Câu 3: Cảm ơn bạn! Bạn có thành phần nào khiến bạn dị ứng hoặc khó chịu khi ăn không? Gõ vào ô chat bên dưới (cách nhau bằng dấu phẩy), hoặc gõ "không" nếu không có.';
+    const ASK_ALLERGY =
+    'Câu 3: Cảm ơn bạn! Bạn có thành phần nào khiến bạn dị ứng hoặc khó chịu khi ăn không? Gõ vào ô chat bên dưới (cách nhau bằng dấu phẩy)';
 
   const q1Choices = () => [
     { label: FACTOR_LABEL.price, value: "price" },
@@ -1158,7 +1159,6 @@ const detailedPlaces = await Promise.all(
       .map((f) => ({ label: FACTOR_LABEL[f], value: f })),
     { label: "Sao cũng được", value: "any" },
     NAV.back,
-    NAV.skip,
   ];
 
   const q1Turn = (intro = ""): ChatTurn => ({
@@ -1174,7 +1174,7 @@ const detailedPlaces = await Promise.all(
   const q3Turn = (): ChatTurn => ({
     role: "bot",
     text: ASK_ALLERGY,
-    choices: [NAV.back, NAV.skip],
+    choices: [NAV.back, NAV.none],
   });
     const surveyRedoHint = user
         ? "bấm vào ảnh đại diện ở góc phải trên cùng → Khảo sát"
@@ -1224,7 +1224,10 @@ const detailedPlaces = await Promise.all(
   function pickChoice(value: string, label: string) {
     if (value === "__skip") return skipSurvey(label);
     if (value === "__back") return goBack(label);
-
+    if (value === "__none") {
+       if (surveyStage === "q3") void finishSurvey("không"); // finishSurvey tự thêm bong bóng user + lưu khảo sát
+       return;
+    }
     if (surveyStage === "q1") {
       const q1 = value as SurveyChoice;
       setSurveyAns({ q1, q2: null });
@@ -1263,14 +1266,14 @@ const detailedPlaces = await Promise.all(
         suggestRandom({ pref: newPref, reset: true, echo: false });
         return;
       }
-      setTurns((t) => [
-        ...t,
-        {
-          role: "bot",
-          text: "Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (menu ☰ → Khảo sát) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé." +
-                (user ? "" : "\n\nĐăng nhập để lưu kết quả khảo sát cho các lần sau nhé!"),
-        },
-      ]);
+        setTurns((t) => [
+            ...t,
+            {
+                role: "bot",
+                text: `Vậy là chúng ta đã sẵn sàng bắt đầu rồi! Bạn có thể làm lại bài khảo sát (${surveyRedoHint}) để thay đổi cách mình tìm kiếm, hoặc nói thẳng với mình trong đoạn chat nhé.` +
+                    (user ? "" : "\n\nĐăng nhập để lưu kết quả khảo sát cho các lần sau nhé!"),
+            },
+        ]);
     } catch (e) {
       setTurns((t) => [
         ...t,
