@@ -825,7 +825,9 @@ setPlaces(detailedPlaces);
         { role: "user", text: clean },
         {
           role: "bot",
-          text: 'Bạn bấm một lựa chọn bên trên nhé (hoặc "Bỏ qua lúc này").',
+            text: surveyStage === "q1"
+                ? 'Bạn bấm một lựa chọn bên trên nhé (hoặc "Bỏ qua lúc này").'
+                : "Bạn bấm một lựa chọn bên trên nhé.",
           // gắn lại nút vì ChatHome chỉ hiện nút ở bong bóng cuối cùng
           choices: surveyStage === "q1" ? q1Choices() : q2Choices(surveyAns.q1),
         },
@@ -1074,6 +1076,7 @@ setPlaces(detailedPlaces);
   const NAV = {
     back: { label: "← Đổi câu trước", value: "__back" },
     skip: { label: "Bỏ qua lúc này", value: "__skip" },
+    none: { label: "Không", value: "__none" },
   };
 
   const ASK_ALLERGY =
@@ -1093,7 +1096,6 @@ setPlaces(detailedPlaces);
       .map((f) => ({ label: FACTOR_LABEL[f], value: f })),
     { label: "Sao cũng được", value: "any" },
     NAV.back,
-    NAV.skip,
   ];
 
   const q1Turn = (intro = ""): ChatTurn => ({
@@ -1109,7 +1111,7 @@ setPlaces(detailedPlaces);
   const q3Turn = (): ChatTurn => ({
     role: "bot",
     text: ASK_ALLERGY,
-    choices: [NAV.back, NAV.skip],
+    choices: [NAV.back, NAV.none],
   });
     const surveyRedoHint = user
         ? "bấm vào ảnh đại diện ở góc phải trên cùng → Khảo sát"
@@ -1159,6 +1161,7 @@ setPlaces(detailedPlaces);
   function pickChoice(value: string, label: string) {
     if (value === "__skip") return skipSurvey(label);
     if (value === "__back") return goBack(label);
+    if (value === "__none") return finishSurvey("Không");
 
     if (surveyStage === "q1") {
       const q1 = value as SurveyChoice;

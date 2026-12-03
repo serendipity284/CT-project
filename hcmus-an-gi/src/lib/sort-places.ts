@@ -14,12 +14,9 @@ export function comparePrice(a: Place, b: Place): number {
 
 /** Trả về null nếu khách không có ưu tiên rõ ràng. */
 export function comparePreference(pref: UserPreference, ratings: Ratings) {
-    const ws = [pref.w_price, pref.w_distance, pref.w_quality];
-    if (!pref.survey_done || Math.max(...ws) - Math.min(...ws) < 1e-6) return null;
-
     const criteria = [
         { w: pref.w_price, cmp: (a: P, b: P) => comparePrice(a, b) },
-        { w: pref.w_distance, cmp: (a: P, b: P) => a.meters - b.meters }, // gần -> xa
+        { w: pref.w_distance, cmp: (a: P, b: P) => a.meters - b.meters },
         { w: pref.w_quality, cmp: (a: P, b: P) => (ratings[b.id]?.avg ?? 0) - (ratings[a.id]?.avg ?? 0) },
     ].sort((x, y) => y.w - x.w);
 
