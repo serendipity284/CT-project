@@ -411,3 +411,25 @@
     gap: 0.5rem;
     justify-content: center;
 }
+
+.hx-save-btn {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: 1px solid var(--hx-brown);
+    border-radius: 999px;
+    padding: 0.5rem 1.1rem;
+    background: #fff;
+    color: var(--hx-brown);
+    font: 700 0.95rem var(--font);
+}
+
+.hx-save-btn:hover {
+    background: var(--hx-beige);
+}
+
+.hx-save-btn.is-saved {
+    background: var(--hx-brown);
+    color: var(--hx-beige);
+}

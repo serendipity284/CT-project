@@ -51,7 +51,9 @@ export function AlleyDirections({ placeId, origin, onResult, onNoData }: Props) 
           ? `${data.stage1_distance_m} m · khoảng ${walkMinutesFromMeters(data.stage1_distance_m)} phút đi bộ`
           : 'Chưa vẽ được đường đến cổng hẻm.'}
       </p>
-      <h4 className="alley-h">Trong hẻm ({data.stage2_total_m} m)</h4>
+      <h4 className="alley-h">
+        Trong hẻm{data.has_alley_data ? ` (${Math.round(data.stage2_total_m)} m)` : ""}
+      </h4>
       {data.has_alley_data ? (
         <ol className="alley-steps">
           {data.stage2.map((s) => (

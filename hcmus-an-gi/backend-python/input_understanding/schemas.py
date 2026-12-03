@@ -33,6 +33,10 @@ class ExtractedIntent(BaseModel):
 
     campus: Optional[Literal["q5", "lang"]] = None
 
+    sort_order: Optional[Literal["price_asc", "price_desc", "near"]] = None
+    open_at: Optional[int] = Field(default=None, ge=0, lt=1440)
+    food_options: list[str] = Field(default_factory=list)
+
     # Ngân sách (VND)
     budget: Optional[int] = None  # Upper bound in VND
     budget_min: Optional[int] = None
@@ -54,6 +58,8 @@ class ExtractedIntent(BaseModel):
 
     # Cảm xúc
     emotion: Optional[EmotionInfo] = None
+    reply: Optional[str] = None
+    suggested_foods: list[str] = Field(default_factory=list)
     emotion_turn: Optional[int] = None
 
     allergies: list[str] = Field(default_factory=list)
