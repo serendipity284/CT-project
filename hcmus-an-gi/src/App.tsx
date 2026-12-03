@@ -18,6 +18,7 @@ import { ProfilePage } from "./components/ProfilePage";
 import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
 import { updateNameApi } from "./lib/api";
+import { comparePrice, comparePreference } from "./lib/sort-places";
 
 import {
   apiEnabled, 
@@ -462,7 +463,14 @@ setPlaces(detailedPlaces);
     .filter(Boolean);
   return Array.from(new Set([...fromSurvey, ...chatAllergies]));
 }, [pref.allergies, chatAllergies]);
-
+  const ratings = useMemo(() => {
+        const m: Record<number, { avg: number; count: number }> = {};
+        for (const r of reviews) {
+            const cur = m[r.placeId] ?? { avg: 0, count: 0 };
+            m[r.placeId] = { avg: (cur.avg * cur.count + r.rating) / (cur.count + 1), count: cur.count + 1 };
+        }
+    return m;
+  }, [reviews]);
   const ranked = useMemo(() => {
     const tokens = normalizeText(searchText).split(/\s+/).filter(Boolean);
     const allCampuses = browsingDirectory
@@ -471,7 +479,8 @@ setPlaces(detailedPlaces);
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
 
     const food = browsingDirectory ? "" : normalizeText(chatFilter.food);
-    const placeQ = browsingDirectory ? "" : normalizeText(chatFilter.place);
+      const placeQ = browsingDirectory ? "" : normalizeText(chatFilter.place);
+      const prefCmp = browsingDirectory ? null : comparePreference(pref, ratings);
 
     // Nếu đang ở khung chat và đã có kết quả xếp hạng từ công thức Backend
     if (!browsingDirectory && serverRankedIds !== null) {
@@ -485,7 +494,7 @@ setPlaces(detailedPlaces);
           price_max: serverPriceRange[p.id]?.max ?? p.price_max,
           meters: Math.round(haversine(CAMPUSES[p.campus].lat, CAMPUSES[p.campus].lng, p.lat, p.lng)),
         }));
-      list.sort((a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0));
+      list.sort((a, b) => (prefCmp?.(a, b) ?? 0) || (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0));
       return list;
     }
 
@@ -540,22 +549,24 @@ setPlaces(detailedPlaces);
         return true;
       });
 
-    const priceKnown = (p: { price_max: number }) => p.price_max > 0;
-    list.sort((a, b) => {
-      if (food) {
-        const d = relevance(b) - relevance(a);
-        if (d) return d;
-      }
-      if (sortBy === "near") return a.meters - b.meters;
-      if (priceKnown(a) !== priceKnown(b)) return priceKnown(a) ? -1 : 1;
-      const diff = sortBy === "price_asc" ? a.price_min - b.price_min : b.price_max - a.price_max;
-      return diff || a.meters - b.meters;
-    });
+      list.sort((a, b) => {
+          if (food) {
+              const d = relevance(b) - relevance(a);
+              if (d) return d;
+          }
+          if (prefCmp) return prefCmp(a, b) || a.meters - b.meters;
+          if (sortBy === "near") return a.meters - b.meters;
+          if (sortBy === "price_asc") return comparePrice(a, b) || a.meters - b.meters;
+          // price_desc: giá cuối cao trước, rồi đến giá đầu; chưa có giá xếp cuối
+          const aKnown = a.price_max > 0;
+          if (aKnown !== b.price_max > 0) return aKnown ? -1 : 1;
+          return b.price_max - a.price_max || b.price_min - a.price_min || a.meters - b.meters;
+      });
     return list;
   }, [
     places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
     browsingDirectory, directoryHistoryFilter, chatFilter, intent.campus, allAllergies,
-    serverRankedIds, serverPriceRange,
+      serverRankedIds, serverPriceRange, pref, ratings
   ]);
 
   const active: (Place & { meters: number }) | null =
@@ -658,14 +669,6 @@ setPlaces(detailedPlaces);
       ? activeReviews.reduce((s, r) => s + r.rating, 0) / activeReviews.length
       : 0;
 
-  const ratings = useMemo(() => {
-    const m: Record<number, { avg: number; count: number }> = {};
-    for (const r of reviews) {
-      const cur = m[r.placeId] ?? { avg: 0, count: 0 };
-      m[r.placeId] = { avg: (cur.avg * cur.count + r.rating) / (cur.count + 1), count: cur.count + 1 };
-    }
-    return m;
-  }, [reviews]);
 
   async function remember(query: string, search = { campus, budget, radiusM: radius }) {
     if (!user) return;

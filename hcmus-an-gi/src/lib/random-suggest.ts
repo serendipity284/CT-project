@@ -1,6 +1,7 @@
 import type { Place } from "./places-data";
 import type { UserPreference } from "./heana-types";
 import { hardFilterAndRank, type RawPlace } from "./heana-ranking";
+import { comparePreference } from "./sort-places";
 
 export type Suggestion = {
   place: Place;
@@ -52,8 +53,6 @@ function explain(
 
 type Ratings = Record<number, { avg: number; count: number }>;
 
-/** Đổi true -> false nếu muốn giá CAO xếp trước. */
-const PRICE_CHEAP_FIRST = true;
 
 /**
  * Sắp xếp theo mức quan tâm của khách (trọng số khảo sát):
@@ -63,51 +62,12 @@ const PRICE_CHEAP_FIRST = true;
  *  - quality:  điểm đánh giá trung bình (cao xếp trước)
  * Nếu 3 trọng số bằng nhau (khảo sát "Sao cũng được" hoặc chưa làm) thì giữ nguyên thứ tự bốc.
  */
-function sortByPreference(
-    list: Suggestion[],
-    ratings: Ratings,
-    pref: UserPreference,
-): Suggestion[] {
-    const byScore = (a: Suggestion, b: Suggestion) => b.score - a.score;
-    const num = (a: number, b: number) => (a === b ? 0 : a - b);
-
-    const ws = [pref.w_price, pref.w_distance, pref.w_quality];
-    // No clear priority: order by overall score instead of leaving the draw order
-    if (!pref.survey_done || Math.max(...ws) - Math.min(...ws) < 1e-6) {
-        return [...list].sort(byScore);
-    }
-
-    const mid = (p: Place) => (p.price_max > 0 ? (p.price_min + p.price_max) / 2 : Infinity);
-
-    const criteria = [
-        {
-            w: pref.w_price,
-            cmp: (a: Suggestion, b: Suggestion) =>
-                PRICE_CHEAP_FIRST ? num(mid(a.place), mid(b.place)) : num(mid(b.place), mid(a.place)),
-        },
-        {
-            w: pref.w_distance,
-            cmp: (a: Suggestion, b: Suggestion) =>
-                num(
-                    (a.place as Place & { meters: number }).meters,
-                    (b.place as Place & { meters: number }).meters,
-                ),
-        },
-        {
-            w: pref.w_quality,
-            cmp: (a: Suggestion, b: Suggestion) =>
-                num(ratings[b.place.id]?.avg ?? 0, ratings[a.place.id]?.avg ?? 0),
-        },
-    ];
-
-    const ordered = [...criteria].sort((a, b) => b.w - a.w);
-    return [...list].sort((a, b) => {
-        for (const c of ordered) {
-            const d = c.cmp(a, b);
-            if (d) return d;
-        }
-        return byScore(a, b); // tie-break by overall score
-    });
+function sortByPreference(list: Suggestion[], ratings: Ratings, pref: UserPreference): Suggestion[] {
+    const cmp = comparePreference(pref, ratings);
+    type P = Place & { meters: number };
+    return [...list].sort(
+        (a, b) => (cmp ? cmp(a.place as P, b.place as P) : 0) || b.score - a.score,
+    );
 }
 export function suggestRandomPlaces(
   candidates: (Place & { meters: number })[], // chính là `ranked` trong App.tsx
