@@ -111,19 +111,31 @@ export function PlacePage({
       </header>
 
       <div className="hx-page">
-        <div className="hx-page-bar">
-          <button type="button" className="hx-back-btn" onClick={onBack}>
-            <ArrowLeft size={18} /> Quay lại
-          </button>
-          <h2 className="hx-page-title">{place.name}</h2>
-          <button
-            type="button"
-            className="hx-switch"
-            onClick={() => onSwitch(mode === "detail" ? "route" : "detail")}
-          >
-            {mode === "detail" ? "Chỉ đường" : "Chi tiết"}
-          </button>
-        </div>
+              <div className="hx-page-bar">
+                  <button type="button" className="hx-back-btn" onClick={onBack}>
+                      <ArrowLeft size={18} /> Quay lại
+                  </button>
+                  <h2 className="hx-page-title">{place.name}</h2>
+
+                  <button
+                      type="button"
+                      className={saved ? "hx-save-icon is-saved" : "hx-save-icon"}
+                      aria-pressed={saved}
+                      aria-label={saved ? "Bỏ lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+                      title={saved ? "Bỏ lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+                      onClick={canSave ? onToggleSave : onNeedLogin}
+                  >
+                      <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
+                  </button>
+
+                  <button
+                      type="button"
+                      className="hx-switch"
+                      onClick={() => onSwitch(mode === "detail" ? "route" : "detail")}
+                  >
+                      {mode === "detail" ? "Chỉ đường" : "Chi tiết"}
+                  </button>
+              </div>
 
         {mode === "detail" ? (
           <div className="hx-page-body">
