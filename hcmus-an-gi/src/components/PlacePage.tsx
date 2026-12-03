@@ -145,15 +145,7 @@ export function PlacePage({
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
               <span>Cách {origin.short} {place.meters} m · {walkMinutes(place.meters)} phút đi bộ</span>
                       </p>
-            <button
-              type="button"
-              className={saved ? "hx-save-btn is-saved" : "hx-save-btn"}
-              aria-pressed={saved}
-              onClick={canSave ? onToggleSave : onNeedLogin}
-            >
-               <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
-               {saved ? "Đã lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
-            </button>
+
             {info}
             <h3 className="hx-page-h3">Đánh giá</h3>
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}
