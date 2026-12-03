@@ -632,30 +632,35 @@ def firebase_login(body: FirebaseIn):
         d = fb_auth.verify_id_token(body.id_token)
     except Exception:
         raise HTTPException(401, "Token Firebase không hợp lệ")
+    
     uid, email = d["uid"], (d.get("email") or "").lower()
-    name = d.get("name") or email.split("@")[0]
+    fb_name = d.get("name") or email.split("@")[0]
     ev = bool(d.get("email_verified"))
     conn = get_conn(); cur = conn.cursor(dictionary=True)
     try:
-        cur.execute("SELECT id FROM users WHERE firebase_uid=%s", (uid,))
+        cur.execute("SELECT id, name, avatar_url FROM users WHERE firebase_uid=%s", (uid,))
         row = cur.fetchone()
         if not row:
-            cur.execute("SELECT id FROM users WHERE email=%s", (email,))
+            cur.execute("SELECT id, name, avatar_url FROM users WHERE email=%s", (email,))
             legacy = cur.fetchone()
             if legacy:
                 if not ev:
                     raise HTTPException(403, "Hay xac minh email truoc khi lien ket tai khoan cu")
                 row = legacy
-        if row:   # gồm cả tài khoản cũ cùng email → liên kết
+        if row:
             user_id = row["id"]
+            name = row["name"] or fb_name          # ưu tiên tên trong DB
+            avatar_url = row.get("avatar_url")
             cur.execute("UPDATE users SET firebase_uid=%s, email_verified=%s WHERE id=%s", (uid, ev, user_id))
         else:
             user_id = str(uuid.uuid4())
+            name, avatar_url = fb_name, None
             cur.execute("INSERT INTO users (id,email,name,password_hash,firebase_uid,email_verified) "
                         "VALUES (%s,%s,%s,'',%s,%s)", (user_id, email, name, uid, ev))
         conn.commit()
         return {"token": make_token(user_id, email, ev),
-                "user": {"id": user_id, "email": email, "name": name, "email_verified": ev}}
+                "user": {"id": user_id, "email": email, "name": name,
+                         "avatar_url": avatar_url, "email_verified": ev}}
     finally:
         cur.close(); conn.close()
 @app.get("/places")
