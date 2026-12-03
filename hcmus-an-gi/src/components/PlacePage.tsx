@@ -10,9 +10,9 @@ import AlleyDirections from "./AlleyDirections";
 import AlleyContribute from "./AlleyContribute";
 import type { Directions } from "../lib/alleyApi";
 import { getApiUser } from "../lib/api";
-import type { UserLocation } from "../lib/useUserLocation";  
+import type { UserLocation } from "../lib/useUserLocation";
 import { walkMinutesFromMeters } from "../lib/geo";   
-
+import { Bookmark } from "lucide-react";
 
 export type PlaceMode = "detail" | "route";
 
@@ -33,6 +33,12 @@ type Props = {
   };
   onBack: () => void;
   onSwitch: (m: PlaceMode) => void;
+  onBigMap: () => void;
+  onSubmitReview?: (rating: number, body: string) => Promise<"clean" | "spam" | "toxic" | null>;
+  saved: boolean;
+  canSave: boolean;          // đã đăng nhập chưa
+  onToggleSave: () => void;
+  onNeedLogin: () => void;
 };
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
@@ -84,7 +90,7 @@ function GoogleReviews({ placeId }: { placeId: number }) {
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-  mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch,
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview,
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -107,34 +113,59 @@ export function PlacePage({
       </header>
 
       <div className="hx-page">
-        <div className="hx-page-bar">
-          <button type="button" className="hx-back-btn" onClick={onBack}>
-            <ArrowLeft size={18} /> Quay lại
-          </button>
-          <h2 className="hx-page-title">{place.name}</h2>
-          <button
-            type="button"
-            className="hx-switch"
-            onClick={() => onSwitch(mode === "detail" ? "route" : "detail")}
-          >
-            {mode === "detail" ? "Chỉ đường" : "Chi tiết"}
-          </button>
-        </div>
+              <div className="hx-page-bar">
+                  <button type="button" className="hx-back-btn" onClick={onBack}>
+                      <ArrowLeft size={18} /> Quay lại
+                  </button>
+                  <h2 className="hx-page-title">{place.name}</h2>
+
+                  <button
+                      type="button"
+                      className={saved ? "hx-save-icon is-saved" : "hx-save-icon"}
+                      aria-pressed={saved}
+                      aria-label={saved ? "Bỏ lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+                      title={saved ? "Bỏ lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+                      onClick={canSave ? onToggleSave : onNeedLogin}
+                  >
+                      <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
+                  </button>
+
+                  <button
+                      type="button"
+                      className="hx-switch"
+                      onClick={() => onSwitch(mode === "detail" ? "route" : "detail")}
+                  >
+                      {mode === "detail" ? "Chỉ đường" : "Chi tiết"}
+                  </button>
+              </div>
 
         {mode === "detail" ? (
           <div className="hx-page-body">
             <p className="hx-page-sub">
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
               <span>Cách {origin.short} {place.meters} m · {walkMinutes(place.meters)} phút đi bộ</span>
-            </p>
+                      </p>
+            <button
+              type="button"
+              className={saved ? "hx-save-btn is-saved" : "hx-save-btn"}
+              aria-pressed={saved}
+              onClick={canSave ? onToggleSave : onNeedLogin}
+            >
+               <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
+               {saved ? "Đã lưu quán" : canSave ? "Lưu quán" : "Đăng nhập để lưu quán"}
+            </button>
             {info}
             <h3 className="hx-page-h3">Đánh giá</h3>
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}
-            {reviews.slice(0, 5).map((r) => (
+            {reviews.slice(0, 10).map((r) => (
               <p key={r.id} className="hx-review-line">
-                <strong>{r.authorName}</strong> · {r.rating}/5 — {r.body}
+                <strong>{r.authorName}</strong> · {r.rating}/5
+                <ModerationBadge status={r.moderationStatus} /> — {r.body}
               </p>
             ))}
+            {onSubmitReview && (
+              <QuickReviewBox onSubmitReview={onSubmitReview} />
+            )}
             <GoogleReviews placeId={place.id} />
           </div>
         ) : (
@@ -194,5 +225,90 @@ export function PlacePage({
         )}
       </div>
     </div>
+  );
+}
+export function ModerationBadge({ status }: { status?: "clean" | "spam" | "toxic" }) {
+  const s = status ?? "clean";
+  const styles: Record<"clean" | "spam" | "toxic", { bg: string; color: string; border: string; label: string }> = {
+    clean: { bg: "#dcfce7", color: "#15803d", border: "#86efac", label: "CLEAN" },
+    spam: { bg: "#fef9c3", color: "#a16207", border: "#fde047", label: "SPAM" },
+    toxic: { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5", label: "TOXIC" },
+  };
+  const st = styles[s];
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        marginLeft: 8,
+        padding: "1px 7px",
+        fontSize: 11,
+        fontWeight: 700,
+        borderRadius: 999,
+        backgroundColor: st.bg,
+        color: st.color,
+        border: `1px solid ${st.border}`,
+        verticalAlign: "middle",
+      }}
+    >
+      {st.label}
+    </span>
+  );
+}
+
+function QuickReviewBox({
+  onSubmitReview,
+}: {
+  onSubmitReview: (rating: number, body: string) => Promise<"clean" | "spam" | "toxic" | null>;
+}) {
+  const [stars, setStars] = useState(5);
+  const [text, setText] = useState("");
+  const [lastFlag, setLastFlag] = useState<"clean" | "spam" | "toxic" | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <form
+      style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!text.trim() || busy) return;
+        setBusy(true);
+        try {
+          const flag = await onSubmitReview(stars, text.trim());
+          setLastFlag(flag);
+          setText("");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div style={{ display: "flex", gap: 6 }}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            className={stars === n ? "chip is-on" : "chip"}
+            onClick={() => setStars(n)}
+          >
+            {n} ★
+          </button>
+        ))}
+      </div>
+      <input
+        className="field"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Nhập thử feedback (clean / spam / toxic)..."
+        required
+        minLength={4}
+      />
+      <button type="submit" className="btn-primary" disabled={busy}>
+        {busy ? "Đang kiểm tra..." : "Gửi & kiểm tra feedback"}
+      </button>
+      {lastFlag && (
+        <p className="hx-muted">
+          Kết quả phân loại vừa gửi: <ModerationBadge status={lastFlag} />
+        </p>
+      )}
+    </form>
   );
 }

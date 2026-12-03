@@ -118,6 +118,7 @@ export async function fetchReviews(placeId?: number) {
       place_id: number;
       rating: number;
       body: string;
+      moderation_status?: "clean" | "spam" | "toxic";
       created_at: string;
       author_name: string;
     }[]
@@ -125,7 +126,7 @@ export async function fetchReviews(placeId?: number) {
 }
 
 export async function postReview(placeId: number, rating: number, body: string) {
-  return req<{ ok: boolean }>("/reviews", {
+  return req<{ ok: boolean; moderation_status: "clean" | "spam" | "toxic" }>("/reviews", {
     method: "POST",
     body: JSON.stringify({ place_id: placeId, rating, body }),
   });
@@ -159,6 +160,8 @@ export async function postHistory(campus: string, budget: number | null, radiusM
   });
 }
 
+export type PendingChatAction = "confirm_emotion_search" | null;
+
 export type EmotionContext = {
   category?: string;
   confidence?: number;
@@ -180,6 +183,11 @@ export async function postChat(
     place_name?: string | null;
     preference?: string;
     allergies?: string[];
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -201,6 +209,11 @@ export async function postChat(
     preference?: string;
     allergies?: string[];
     reply: string;
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -350,6 +363,7 @@ export type HeanaRankedPlace = {
   }[];
 };
 export async function searchHeanaPlaces(params: {
+  all_candidates?: boolean;
   campus: string;
   user_lat: number;
   user_lng: number;
@@ -373,6 +387,7 @@ export async function searchHeanaPlaces(params: {
       budget_min: params.budget_min ?? null,
       budget: params.budget ?? null,
       radius_m: params.radius_m ?? null,
+      all_candidates: params.all_candidates ?? false,
       required_dish: params.required_dish ?? null,
       place_name: params.place_name ?? null,
       allergies: params.allergies ?? [],

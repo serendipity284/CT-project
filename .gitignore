@@ -1,2 +1,10 @@
-node_modules/
 .vs/
+node_modules/
+__pycache__/
+.env
+node_modules/
+venv/
+.env
+__pycache__/
+.vs/
+*serviceAccount*.json

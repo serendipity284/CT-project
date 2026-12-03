@@ -6,11 +6,12 @@ import { UserAvatar } from "./UserAvatar";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
-type ResultPlace = Place & { meters: number };
+type ResultPlace = Place & { meters: number; matchedDish?: string };
 
 type Props = {
   onNewChat: () => void;
   userName: string | null;
+  distanceStatus?: string;
   results: ResultPlace[];
   ratings: Record<number, { avg: number; count: number }>;
   /** Bấm "Chi tiết" / "Chỉ đường" trong popup → App chuyển sang trang tương ứng */
@@ -74,7 +75,7 @@ function Star() {
 }
 
 export function ChatHome({
-    userName, userAvatar, onProfile, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
+    userName, userAvatar, onProfile, distanceStatus, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
 }: Props) {
     const [open, setOpen] = useState(false);
     const [accOpen, setAccOpen] = useState(false);
@@ -251,7 +252,8 @@ export function ChatHome({
                       <div className="hx-results" onScroll={(e) => {
                           if (Math.abs(e.currentTarget.scrollTop - popScroll.current) > 4) setPop(null);
                         }}>
-                        {shown.length === 0 && (
+                        {distanceStatus && <p className="hx-empty">{distanceStatus}</p>}
+                        {shown.length === 0 && !distanceStatus && (
                           <p className="hx-empty">Không tìm thấy quán phù hợp. Bạn thử kiểm tra tên quán, ngân sách hoặc khoảng cách nhé.</p>
                         )}
                         {shown.map((p) => {
@@ -266,7 +268,7 @@ export function ChatHome({
                             >
                               <div className="hx-card-info">
                                 <strong className="hx-card-name">{p.name}</strong>
-                                <span className="hx-card-price">{priceShort(p)}</span>
+                                <span className="hx-card-price">{p.matchedDish ?? priceShort(p)}</span>
                                 <div className="hx-card-meta">
                                   <span className="hx-rate">
                                     {r ? r.avg.toFixed(1) : "—"} <Star />

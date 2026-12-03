@@ -411,3 +411,24 @@
     gap: 0.5rem;
     justify-content: center;
 }
+
+.hx-save-icon {
+    display: grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    flex: none;
+    border: 1px solid var(--hx-brown);
+    border-radius: 50%;
+    background: #fff;
+    color: var(--hx-brown);
+}
+
+    .hx-save-icon:hover {
+        background: var(--hx-beige);
+    }
+
+    .hx-save-icon.is-saved {
+        background: var(--hx-brown);
+        color: var(--hx-beige);
+    }
