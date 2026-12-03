@@ -210,3 +210,17 @@ export function setSurveySkipped(key: string) {
   all[key] = true;
   write("hcmus_survey_skipped", all);
 }
+
+export function renameUser(userId: string, name: string): User | null {
+    const users = read<StoredUser[]>(K.users, []);
+    const i = users.findIndex((u) => u.id === userId);
+    if (i >= 0) {
+        users[i] = { ...users[i], name };
+        write(K.users, users);
+    }
+    const cur = getCurrentUser();
+    if (!cur || cur.id !== userId) return null;
+    const next = { ...cur, name };
+    setCurrentUser(next);
+    return next;
+}

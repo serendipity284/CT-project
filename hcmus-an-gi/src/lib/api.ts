@@ -160,6 +160,8 @@ export async function postHistory(campus: string, budget: number | null, radiusM
   });
 }
 
+export type PendingChatAction = "confirm_emotion_search" | null;
+
 export type EmotionContext = {
   category?: string;
   confidence?: number;
@@ -181,6 +183,11 @@ export async function postChat(
     place_name?: string | null;
     preference?: string;
     allergies?: string[];
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -202,6 +209,11 @@ export async function postChat(
     preference?: string;
     allergies?: string[];
     reply: string;
+    distance_mode?: "walking" | "radius";
+    sort_order?: "near" | "price_asc" | "price_desc";
+    open_at?: number | null;
+    pending_action?: PendingChatAction;
+    suggested_foods?: string[];
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -351,6 +363,7 @@ export type HeanaRankedPlace = {
   }[];
 };
 export async function searchHeanaPlaces(params: {
+  all_candidates?: boolean;
   campus: string;
   user_lat: number;
   user_lng: number;
@@ -374,6 +387,7 @@ export async function searchHeanaPlaces(params: {
       budget_min: params.budget_min ?? null,
       budget: params.budget ?? null,
       radius_m: params.radius_m ?? null,
+      all_candidates: params.all_candidates ?? false,
       required_dish: params.required_dish ?? null,
       place_name: params.place_name ?? null,
       allergies: params.allergies ?? [],
@@ -410,3 +424,18 @@ export async function uploadAvatar(file: File) {
 
 export const resetAvatarApi = () =>
     req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });
+
+
+export async function updateNameApi(name: string) {
+  const data = await req<{ ok: boolean; user: MeUser }>("/users/me", {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+  // cập nhật bản lưu trong localStorage cho khớp
+  try {
+    const raw = localStorage.getItem("hcmus_api_user");
+    const cur = raw ? JSON.parse(raw) : {};
+    localStorage.setItem("hcmus_api_user", JSON.stringify({ ...cur, name: data.user.name }));
+  } catch { /* */ }
+  return data;
+}

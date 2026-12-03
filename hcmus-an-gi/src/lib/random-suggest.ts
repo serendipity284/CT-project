@@ -1,6 +1,7 @@
 import type { Place } from "./places-data";
 import type { UserPreference } from "./heana-types";
 import { hardFilterAndRank, type RawPlace } from "./heana-ranking";
+import { comparePreference } from "./sort-places";
 
 export type Suggestion = {
   place: Place;
@@ -52,8 +53,6 @@ function explain(
 
 type Ratings = Record<number, { avg: number; count: number }>;
 
-/** Đổi true -> false nếu muốn giá CAO xếp trước. */
-const PRICE_CHEAP_FIRST = true;
 
 /**
  * Sắp xếp theo mức quan tâm của khách (trọng số khảo sát):
@@ -63,50 +62,12 @@ const PRICE_CHEAP_FIRST = true;
  *  - quality:  điểm đánh giá trung bình (cao xếp trước)
  * Nếu 3 trọng số bằng nhau (khảo sát "Sao cũng được" hoặc chưa làm) thì giữ nguyên thứ tự bốc.
  */
-function sortByPreference(
-    list: Suggestion[],
-    ratings: Ratings,
-    pref: UserPreference,
-): Suggestion[] {
-    const num = (a: number, b: number) => (a === b ? 0 : a - b);
-
-    const criteria = [
-        {
-            w: pref.w_price,
-            cmp: (a: Suggestion, b: Suggestion) => {
-                const pa = a.place.price_max > 0 ? a.place.price_min : Infinity;
-                const pb = b.place.price_max > 0 ? b.place.price_min : Infinity;
-                if (pa === Infinity || pb === Infinity) return num(pa === Infinity ? 1 : 0, pb === Infinity ? 1 : 0);
-                return PRICE_CHEAP_FIRST ? num(pa, pb) : num(pb, pa);
-            },
-        },
-        {
-            w: pref.w_distance,
-            cmp: (a: Suggestion, b: Suggestion) =>
-                num(
-                    (a.place as Place & { meters: number }).meters,
-                    (b.place as Place & { meters: number }).meters,
-                ),
-        },
-        {
-            w: pref.w_quality,
-            cmp: (a: Suggestion, b: Suggestion) =>
-                num(ratings[b.place.id]?.avg ?? 0, ratings[a.place.id]?.avg ?? 0),
-        },
-    ];
-
-    const ws = criteria.map((c) => c.w);
-    if (Math.max(...ws) - Math.min(...ws) < 1e-6) return list; // không có ưu tiên rõ ràng
-
-    // sort ổn định: trọng số lớn trước; trọng số bằng nhau giữ thứ tự price -> distance -> quality
-    const ordered = [...criteria].sort((a, b) => b.w - a.w);
-    return [...list].sort((a, b) => {
-        for (const c of ordered) {
-            const d = c.cmp(a, b);
-            if (d) return d;
-        }
-        return 0;
-    });
+function sortByPreference(list: Suggestion[], ratings: Ratings, pref: UserPreference): Suggestion[] {
+    const cmp = comparePreference(pref, ratings);
+    type P = Place & { meters: number };
+    return [...list].sort(
+        (a, b) => (cmp ? cmp(a.place as P, b.place as P) : 0) || b.score - a.score,
+    );
 }
 export function suggestRandomPlaces(
   candidates: (Place & { meters: number })[], // chính là `ranked` trong App.tsx
@@ -116,7 +77,7 @@ export function suggestRandomPlaces(
   radiusM: number,
   excludeIds: number[] = [],
   count = 5,
-  T = 0.15,
+  T = 0.08,
   rng = Math.random,
 ): Suggestion[] {
   const scored = scoreCandidates(candidates, ratings, pref, origin, radiusM);
@@ -126,7 +87,8 @@ export function suggestRandomPlaces(
   const fresh = scored.filter((s) => !excluded.has(s.place_id));
   const seen = scored.filter((s) => excluded.has(s.place_id));
 
-  const out: Suggestion[] = [];
+    const out: Suggestion[] = [];
+    const POOL = count * 3;
   // Rút lần lượt từ `pool` cho tới khi đủ `count` hoặc hết quán
   const drawFrom = (pool: typeof scored) => {
     const rest = [...pool];
@@ -138,8 +100,9 @@ export function suggestRandomPlaces(
       out.push({ place, score: chosen.score, prob: probs[i], reason: explain(pref, chosen) });
     }
   };
-  drawFrom(fresh);
-  if (out.length < count) drawFrom(seen); // hết quán mới -> bù từ quán cũ
+    drawFrom(fresh.slice(0, POOL));
+    if (out.length < count) drawFrom(fresh.slice(POOL));   // not enough good ones -> fill from the rest
+    if (out.length < count) drawFrom(seen);
 
     return sortByPreference(out, ratings, pref);
 }
