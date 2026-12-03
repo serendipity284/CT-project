@@ -1,3 +1,4 @@
+import bounds from "../../backend-python/input_understanding/budget_patterns.json";
 import limitPatterns from "../../backend-python/input_understanding/unlimited_patterns.json";
 import { CAMPUSES, type CampusId } from "./campuses";
 
@@ -7,6 +8,7 @@ export type Intent = {
   foodName?: string | null;
   placeName?: string | null;
   campus?: CampusId;
+  budgetMin?: number | null;
   budget?: number | null;
   radiusM?: number | null;
 };
@@ -25,20 +27,43 @@ export type ChatTurn = {
 const CAMPUS_Q5 = /quận\s*5|q\.?\s*5|nguyễn văn cừ|nvc/i;
 const CAMPUS_LANG = /làng|linh trung|thủ đức|lang dai hoc|làng đại học/i;
 
-function parseMoney(text: string): number | undefined {
-  const under = text.match(
-    /(?:dưới|duoi|tối đa|toi da|max|<)\s*(\d+(?:[.,]\d+)?)\s*(k|nghìn|nghin|tr)?/i,
-  );
-  const plain = text.match(/(\d+(?:[.,]\d+)?)\s*(k|nghìn|nghin|triệu|trieu|tr)\b/i);
-  const hit = under ?? plain;
-  if (!hit) return undefined;
-  const raw = Number(hit[1].replace(",", "."));
-  const unit = (hit[2] ?? "").toLowerCase();
-  if (unit.startsWith("tr")) return Math.round(raw * 1_000_000);
-  if (unit === "k" || unit.startsWith("ngh") || unit.startsWith("nghin"))
-    return Math.round(raw * 1000);
-  if (raw < 500) return Math.round(raw * 1000);
-  return Math.round(raw);
+function moneyValue(number: string, unit = "") {
+  const grouped = /^\d{1,3}(?:[.,]\d{3})+$/.test(number);
+  const value = Number(grouped ? number.replace(/[.,]/g, "") : number.replace(",", "."));
+  if (unit === "tr" || unit === "trieu") return Math.round(value * 1_000_000);
+  if (["k", "nghin", "ngan"].includes(unit)) return Math.round(value * 1000);
+  if (value < 10) return null;
+  return value < 1000 ? Math.round(value * 1000) : value;
+}
+
+function parseBudget(text: string): Pick<Intent, "budgetMin" | "budget"> {
+  if (new RegExp(limitPatterns.budget).test(text)) return { budgetMin: null, budget: null };
+  const amount = bounds.amount;
+  const range = text.match(new RegExp("\\b" + amount + bounds.range + amount));
+  if (range) {
+    const low = moneyValue(range[1], range[2] || range[4]);
+    const high = moneyValue(range[3], range[4] || range[2]);
+    return low && high && low <= high ? { budgetMin: low, budget: high } : {};
+  }
+  const min = text.match(new RegExp(bounds.minimum + amount)) ??
+    text.match(new RegExp("\\b" + amount + bounds.above));
+  const max = text.match(new RegExp(bounds.maximum + amount));
+  if (min || max) return {
+    budgetMin: min ? moneyValue(min[1], min[2]) : null,
+    budget: max ? moneyValue(max[1], max[2]) : null,
+  };
+  const plain = Array.from(text.matchAll(new RegExp("\\b" + amount, "g")))
+    .find(hit => hit[2] || Number(hit[1]) >= 10000 || hit[0] === text.trim());
+  const budget = plain && moneyValue(plain[1], plain[2]);
+  return budget ? { budgetMin: null, budget } : {};
+}
+
+function budgetLabel(intent: Intent) {
+  const low = intent.budgetMin?.toLocaleString("vi-VN");
+  const high = intent.budget?.toLocaleString("vi-VN");
+  if (low && high) return 'từ ' + low + 'đ đến ' + high + 'đ';
+  if (low) return 'tối thiểu ' + low + 'đ';
+  return high ? 'tối đa ' + high + 'đ' : 'không giới hạn giá';
 }
 
 function parseRadius(text: string): number | undefined {
@@ -53,17 +78,15 @@ function parseRadius(text: string): number | undefined {
 export function readIntent(text: string, prev: Intent): Intent {
   const next = { ...prev, budget: prev.budget ?? null, radiusM: prev.radiusM ?? null };
   const venue = text.normalize("NFC").match(
-    /(?:^|\s)(quán|quan|tiệm|tiem|nhà hàng|nha hang)\s+(.+?)(?=\s+(?:ở|tại|gần|dưới|ngân sách|trong bán kính|quận\s+\d|q\d|bán|có bán|\d+\s*(?:k|m|km))|[,.!?;]|$)/iu,
+    /(?:^|\s)(quán|quan|tiệm|tiem|nhà hàng|nha hang)\s+(.+?)(?=\s+(?:ở|tại|gần|từ\s+(?=\d)|trên\s+(?=\d)|tối thiểu|tối đa|ít nhất|dưới|ngân sách|trong bán kính|quận\s+\d|q\d|bán|có bán|\d+\s*(?:k|m|km))|[,.!?;]|$)/iu,
   );
   const name = venue?.[2].trim();
   const explicitVenue = /(?:^|\s)(?:ở|tại|o|tai)\s+(?:quán|quan|tiệm|tiem|nhà hàng|nha hang)\s+/iu.test(text);
   if (name && (explicitVenue || /^\p{Lu}/u.test(name))) next.placeName = name;
   if (CAMPUS_Q5.test(text)) next.campus = "q5";
   if (CAMPUS_LANG.test(text)) next.campus = "lang";
-  const money = parseMoney(text);
   const normalized = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d");
-  if (new RegExp(limitPatterns.budget).test(normalized)) next.budget = null;
-  else if (money) next.budget = money;
+  Object.assign(next, parseBudget(normalized));
   const radius = parseRadius(text);
   if (new RegExp(limitPatterns.radius).test(normalized)) next.radiusM = null;
   else if (radius) next.radiusM = radius;
@@ -90,7 +113,7 @@ export function replyFor(
   const c = CAMPUSES[intent.campus!];
   return {
     intent,
-    say: `Được. Mình ghim các quán quanh ${c.short}, ${intent.budget == null ? "không giới hạn giá" : `tối đa ${intent.budget.toLocaleString("vi-VN")}đ`}, ${intent.radiusM == null ? "không giới hạn bán kính" : `trong ${intent.radiusM}m`}. Chọn một quán để xem đường đi trên bản đồ nghiêng.`,
+    say: `Được. Mình ghim các quán quanh ${c.short}, ${budgetLabel(intent)}, ${intent.radiusM == null ? "không giới hạn bán kính" : `trong ${intent.radiusM}m`}. Chọn một quán để xem đường đi trên bản đồ nghiêng.`,
     ready: true,
   };
 }

@@ -99,7 +99,7 @@ def extract_search_keywords(food_name: Optional[str], search_slug: Optional[str]
 
 # Match boundaries on the original text so names retain accents and punctuation.
 _BOUNDARY = re.compile(
-    r"[,;!?]|\s+(?:ở|tại|gần|gan|dưới|duoi|trong bán kính|ngân sách|ngan sach|"
+    r"[,;!?]|\s+(?:ở|tại|gần|gan|(?:từ|tu|trên|tren|tối thiểu|toi thieu|tối đa|toi da|ít nhất|it nhat)\s+(?=\d)|dưới|duoi|trong bán kính|ngân sách|ngan sach|"
     r"cho (?:tôi|mình)|giúp tôi|được không|được ko|quanh|ngon ở|giá|gia|không cay|khong cay|nhé|nha|giúp mình|quận\s+\d+|q\d+)\b"
     r"|\s+(?:(?:tầm|khoảng|tam|khoang)\s+)?\d+(?:[.,]\d+)?\s*(?:k|đ|nghìn|ngàn|km|m)\b", re.I
 )

@@ -22,12 +22,11 @@ def validate_intent(data):
         data.campus = None
 
     # --- budget: normalize trước khi validate khoảng ---
-    if data.budget is not None:
-        normalized = normalize_budget(data.budget)
-        if normalized is not None and MIN_BUDGET <= normalized <= MAX_BUDGET:
-            data.budget = normalized
-        else:
-            data.budget = None
+    for key in ("budget_min", "budget"):
+        value = normalize_budget(getattr(data, key))
+        setattr(data, key, value if value and MIN_BUDGET <= value <= MAX_BUDGET else None)
+    if data.budget_min and data.budget and data.budget_min > data.budget:
+        data.budget_min = data.budget = None
 
     # --- radius_m ---
     if data.radius_m is not None:
