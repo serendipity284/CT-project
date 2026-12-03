@@ -282,7 +282,7 @@ def search_places(
         min_price=body.budget_min,
         max_price=body.budget,
         max_radius_m=float(body.radius_m) if body.radius_m is not None else None,
-        top_k=50,
+        top_k=len(place_rows) if body.all_candidates else 50,
     )
 
     return SearchResponse(

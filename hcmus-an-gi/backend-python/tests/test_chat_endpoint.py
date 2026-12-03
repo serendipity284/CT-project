@@ -319,3 +319,172 @@ def test_chat_budget_bounds(message, low, high):
         assert (followup["budget_min"], followup["budget"]) == (low, high)
         cleared = client.post("/chat", json={**followup, "message": "bỏ giới hạn giá"}).json()
         assert cleared["budget_unlimited"] and cleared["budget_min"] is None and cleared["budget"] is None
+
+
+
+@pytest.mark.parametrize("answer", ["có", "muốn", "ừ nhé", "ok"])
+def test_emotion_offer_continues_search(answer):
+    generated = "Thi xong rồi, ăn một tô phở nóng nghe cũng hợp đó."
+    extraction = ExtractedIntent(
+        intent="emotion_based_food_suggestion", reply=generated, suggested_foods=["phở"],
+        emotion=EmotionInfo(category="stress", confidence=0.9, wants_food_suggestion=True),
+    )
+    with patch("app.extract_intent", return_value=extraction) as model:
+        offer = client.post("/chat", json={"message": "Thi xong stress quá, ăn gì đây?"}).json()
+        assert offer["reply"].startswith(generated) and offer["pending_action"]
+        accepted = client.post("/chat", json={**offer, "message": answer}).json()
+        assert offer["suggested_foods"] == accepted["suggested_foods"] == ["phở"]
+        assert model.call_count == 1
+    assert not accepted["ready"] and not accepted["pending_action"]
+    assert "cơ sở" in accepted["reply"] and not accepted["food_name"]
+    with patch("app.extract_intent", side_effect=ValueError("offline")):
+        result = client.post("/chat", json={**accepted, "message": "Q5"}).json()
+    assert result["ready"] and result["campus"] == "q5"
+    assert result["suggested_foods"] == ["phở"]
+
+
+def test_offline_offer_decline_and_accept_with_details():
+    with patch("app.extract_intent", side_effect=ValueError("offline")):
+        offer = client.post("/chat", json={"message": "Mình buồn, nên ăn gì?"}).json()
+        assert offer["pending_action"] and "phở" in offer["reply"]
+        declined = client.post("/chat", json={**offer, "message": "không muốn"}).json()
+        assert offer["suggested_foods"] == ["phở", "súp"]
+        assert not declined["suggested_foods"]
+        assert not declined["pending_action"] and not declined["ready"]
+        result = client.post("/chat", json={**offer, "message": "Có, tìm phở dưới 50k ở Q5"}).json()
+        assert result["ready"] and not result["pending_action"]
+        assert not result["suggested_foods"]
+        assert (result["food_name"], result["budget"], result["campus"]) == ("phở", 50000, "q5")
+
+
+
+@pytest.mark.parametrize("message,low,high", [
+    ("có, dưới 50k", None, 50000),
+    ("có dưới 50k", None, 50000),
+    ("có 50k", None, 50000),
+    ("có từ 30k đến 50k", 30000, 50000),
+    ("có trên 40k", 40000, None),
+])
+def test_accept_offer_with_budget(message, low, high):
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")):
+        result = client.post("/chat", json={
+            "message": message, "pending_action": "confirm_emotion_search",
+            "suggested_foods": ["cháo", "phở"], "campus": "q5",
+        }).json()
+    assert result["ready"] and result["food_name"] is None
+    assert result["suggested_foods"] == ["cháo", "phở"]
+    assert (result["budget_min"], result["budget"]) == (low, high)
+
+
+
+@pytest.mark.parametrize("message,previous,expected", [
+    ("Q5", {"pending_action": "confirm_emotion_search", "suggested_foods": ["phở", "súp"]},
+     {"campus": "q5", "suggested_foods": ["phở", "súp"], "ready": True}),
+    ("món thứ hai", {"suggested_foods": ["phở", "súp"]}, {"food_name": "súp"}),
+    ("Tìm phở hoặc bún bò ở Q5", {}, {"food_name": None, "suggested_foods": ["phở", "bún bò"]}),
+    ("Tìm phở rẻ nhất ở Q5", {}, {"food_name": "phở", "sort_order": "price_asc"}),
+    ("Tìm quán mắc nhất ở Q5", {}, {"food_name": None, "sort_order": "price_desc"}),
+    ("Quán còn mở lúc 22h ở Q5", {}, {"open_at": 1320, "food_name": None}),
+    ("Tôi không buồn, tìm phở ở Q5", {}, {"food_name": "phở", "pending_action": None, "ready": True}),
+    ("150k cho 3 người ở Q5", {}, {"budget": 50000, "campus": "q5"}),
+    ("Gần hơn chút", {"food_name": "phở", "budget": 50000, "campus": "q5"},
+     {"sort_order": "near", "food_name": "phở", "budget": 50000, "ready": True}),
+    ("Tìm món không cay ở Q5", {}, {"food_name": None, "preference": "khong_cay"}),
+    ("Tìm phở ở Q5 trong 500m đi bộ", {}, {"food_name": "phở", "radius_m": 500, "distance_mode": "walking"}),
+    ("Hôm nay trời có mưa không?", {"campus": "q5"}, {"ready": False}),
+])
+def test_search_modifiers_offline(message, previous, expected):
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")):
+        data = client.post("/chat", json={**previous, "message": message}).json()
+    for key, value in expected.items():
+        assert data[key] == value, (key, data)
+
+
+def test_model_options_and_time_reach_next_turn():
+    extraction = ExtractedIntent(food_options=["phở", "bún"], open_at=1170, sort_order="price_asc")
+    with patch("app.extract_intent", return_value=extraction):
+        first = client.post("/chat", json={"message": "Phở hay bún cũng được, muốn ăn lúc bảy rưỡi tối"}).json()
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")):
+        second = client.post("/chat", json={**first, "message": "Q5"}).json()
+    assert second["ready"] and second["open_at"] == 1170
+    assert second["suggested_foods"] == ["phở", "bún"] and second["sort_order"] == "price_asc"
+
+
+
+@pytest.mark.parametrize("message, radius, food, keep", [
+    ("có trong 500m", 500, None, True),
+    ("có, trong vòng 1,5 km", 1500, None, True),
+    ("có 1km", 1000, None, True),
+    ("có với khoảng cách 1km", 1000, None, True),
+    ("bán kính 800 mét", 800, None, True),
+    ("có, bánh mì trong 500m", 500, "bánh mì", False),
+    ("không, tìm bánh mì trong 500m", 500, "bánh mì", False),
+    ("k", None, None, False),
+])
+def test_emotion_offer_radius_or_replacement(message, radius, food, keep):
+    dishes = ["phở", "súp"]
+    generated = ExtractedIntent(intent="emotion_based_food_suggestion", reply="Bạn thử phở hoặc súp nhé.",
+        emotion=EmotionInfo(category="sadness", confidence=0.95, wants_food_suggestion=True),
+        suggested_foods=dishes)
+    with patch("app.extract_intent", return_value=generated):
+        offer = client.post("/chat", json={"message": "Hơi buồn, nên ăn gì?"}).json()
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")):
+        reply = client.post("/chat", json={**offer, "message": message}).json()
+        assert reply["radius_m"] == radius and reply["food_name"] == food
+        assert reply["suggested_foods"] == (dishes if keep else [])
+        if radius:
+            result = client.post("/chat", json={**reply, "message": "Q5"}).json()
+            assert result["ready"] and result["radius_m"] == radius
+            assert result["food_name"] == food and result["suggested_foods"] == reply["suggested_foods"]
+
+
+
+@pytest.mark.parametrize("source", ["offline", "empathy_only", "generated"])
+def test_boredom_alone_offers_dishes_before_confirmation(source):
+    extracted = ExtractedIntent(
+        intent="emotion_based_food_suggestion",
+        emotion=EmotionInfo(category="boredom", confidence=0.92, wants_food_suggestion=False),
+        reply="Bạn thử bánh cuốn nhé." if source == "generated" else "Có vẻ bạn muốn đổi gió.",
+        suggested_foods=["bánh cuốn"] if source == "generated" else [],
+    )
+    with patch("app.extract_intent", return_value=extracted,
+               side_effect=RuntimeError("offline") if source == "offline" else None):
+        offer = client.post("/chat", json={"message": "tôi chán"}).json()
+        accepted = client.post("/chat", json={**offer, "message": "được"}).json()
+    expected = ["bánh cuốn"] if source == "generated" else ["bánh mì", "bún"]
+    assert offer["suggested_foods"] == accepted["suggested_foods"] == expected
+    assert all(food in offer["reply"] and food in accepted["reply"] for food in expected)
+    assert offer["pending_action"] and not accepted["pending_action"]
+
+
+
+def test_translated_regex_uses_original_names_and_amounts():
+    from types import SimpleNamespace
+
+    with patch.dict("app._catalog_names", {"q5": ("phở",)}), \
+         patch("app.extract_intent", side_effect=RuntimeError("offline")) as model, \
+         patch("input_understanding.translation._translate") as translator:
+        translator.return_value = SimpleNamespace(src="en", text="Tìm ZXQ0QXZ ở ZXQ1QXZ ít nhất ZXQ2QXZ")
+        data = client.post("/chat", json={"message": "Find phở near Q5 for at least 50k"}).json()
+        translator.assert_awaited_once_with("Find ZXQ0QXZ near ZXQ1QXZ for at least ZXQ2QXZ")
+    model.assert_called_once()
+    assert data["ready"] and data["campus"] == "q5" and data["food_name"] == "phở"
+    assert data["budget_min"] == 50000 and data["budget"] is None
+
+
+def test_translation_failure_keeps_numeric_minimum():
+    with patch("app.extract_intent", side_effect=RuntimeError("offline")), \
+         patch("input_understanding.translation._translate", side_effect=TimeoutError):
+        data = client.post("/chat", json={"message": "at least 50k", "campus": "q5"}).json()
+    assert data["budget_min"] == 50000 and data["budget"] is None
+
+
+@pytest.mark.parametrize("message, expected", [("yes, 500m", 500), ("no", None)])
+def test_english_offer_decision_is_local(message, expected):
+    with patch("app.extract_intent") as model, patch("app.translate_for_regex") as translation:
+        data = client.post("/chat", json={"message": message, "pending_action": "confirm_emotion_search",
+            "suggested_foods": ["phở", "súp"], "campus": "q5"}).json()
+    model.assert_not_called()
+    translation.assert_not_called()
+    assert data["radius_m"] == expected
+    assert data["suggested_foods"] == (["phở", "súp"] if expected else [])
