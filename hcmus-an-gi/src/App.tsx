@@ -1669,7 +1669,7 @@ const detailedPlaces = await Promise.all(
                       role="button"
                       tabIndex={0}
                       className={
-                        active?.id === p.id
+                        activeId === p.id
                           ? "ds-place-card is-on"
                           : "ds-place-card"
                       }
@@ -2142,13 +2142,6 @@ const detailedPlaces = await Promise.all(
               )}
               {user && (
                 <>
-                  <button
-                    type="button"
-                    className={onlySaved ? "chip is-on" : "chip"}
-                    onClick={() => setOnlySaved((v) => !v)}
-                  >
-                    {onlySaved ? "Đang xem quán đã lưu" : "Chỉ hiện quán đã lưu"}
-                  </button>
                   <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
                   {savedPlaces.length === 0 && (
                     <p className="muted">Chưa lưu quán nào. Mở một quán và bấm biểu tượng dấu trang.</p>
@@ -2216,110 +2209,7 @@ const detailedPlaces = await Promise.all(
             </div>
           )}
 
-          {active && tab === "list" && (
-            <div className="detail">
-              <div className="row between">
-                <h2 className="section">{active.name}</h2>
-                {user && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Lưu quán"
-                    onClick={() => void toggleSavedPlace(active.id)}
-                  >
-                    <Bookmark size={18} fill={saved.includes(active.id) ? "currentColor" : "none"} />
-                  </button>
-                )}
-              </div>
-              <a
-                className="chip"
-                target="_blank"
-                rel="noreferrer"
-                href={`https://www.google.com/maps/dir/?api=1&origin=${userLoc.origin.lat},${userLoc.origin.lng}&destination=${active.lat},${active.lng}&travelmode=walking`}
-              >
-                Chỉ đường Google Maps (tab mới)
-              </a>{" "}
-              <a className="chip" target="_blank" rel="noreferrer" href={mapsSearchUrl(active.address)}>
-                Xem địa chỉ trên Google Maps
-              </a>{" "}
-              <a className="chip" target="_blank" rel="noreferrer" href={mapsPinUrl(active.lat, active.lng)}>
-                Xem theo vị trí đã định vị
-              </a>
-              <PlaceInfoText place={active} info={safeActiveInfo} />
-              <p className="muted">
-                Đánh giá:{" "}
-                {activeReviews.length ? `${avg.toFixed(1)}/5 · ${activeReviews.length}` : "chưa có"}
-              </p>
-              {activeReviews.slice(0, 5).map((r) => (
-                <p key={r.id} className="review">
-                  <strong>{r.authorName}</strong> · {r.rating}/5
-                  <ModerationBadge status={r.moderationStatus} /> — {r.body}
-                </p>
-              ))}
-              {user && (
-                <form
-                  className="stack"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (useApi) {
-                      try {
-                        await apiPostReview(active.id, stars, note.trim());
-                        const revs = await apiFetchReviews();
-                        setReviews(
-                          revs.map((r) => ({
-                            id: r.id,
-                            placeId: r.place_id,
-                            authorName: r.author_name,
-                            rating: r.rating,
-                            body: r.body,
-                            moderationStatus: r.moderation_status ?? "clean",
-                            createdAt: String(r.created_at),
-                          })),
-                        );
-                        setNote("");
-                      } catch (err) {
-                        setApiError(err instanceof Error ? err.message : "Lỗi đánh giá");
-                      }
-                    } else {
-                      setReviews(
-                        addReview({
-                          placeId: active.id,
-                          authorName: user.name,
-                          rating: stars,
-                          body: note.trim(),
-                        }),
-                      );
-                      setNote("");
-                    }
-                  }}
-                >
-                  <div className="row">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        className={stars === n ? "chip is-on" : "chip"}
-                        onClick={() => setStars(n)}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    className="field"
-                    value={note}
-                    placeholder="Món nào đáng tiền?"
-                    onChange={(e) => setNote(e.target.value)}
-                    required
-                    minLength={4}
-                  />
-                  <button className="btn-primary" type="submit">
-                    Gửi đánh giá
-                  </button>
-                </form>
-              )}
-            </div>
-          )}
+
         </main>
 
         {/* CỘT PHẢI: THANH DANH MỤC CHUYỂN MỤC */}
