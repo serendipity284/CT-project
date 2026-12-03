@@ -846,6 +846,76 @@ def toggle_save(place_id: int, user: dict = Depends(current_user)):
         cur.close()
         conn.close()
 
+class CollectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+@app.get("/collections")
+def list_collections(user: dict = Depends(current_user)):
+    conn = get_conn(); cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id, name FROM collections WHERE user_id=%s ORDER BY id", (user["id"],))
+        cols = cur.fetchall()
+        cur.execute("SELECT collection_id, place_id FROM collection_places WHERE user_id=%s", (user["id"],))
+        by_col: dict[int, list[int]] = {}
+        for r in cur.fetchall():
+            by_col.setdefault(r["collection_id"], []).append(r["place_id"])
+        return [{**c, "place_ids": by_col.get(c["id"], [])} for c in cols]
+    finally:
+        cur.close(); conn.close()
+
+
+@app.post("/collections")
+def create_collection(body: CollectionIn, user: dict = Depends(current_user)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Ten danh sach khong duoc de trong")
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        try:
+            cur.execute("INSERT INTO collections (user_id, name) VALUES (%s,%s)", (user["id"], name))
+        except mysql.connector.IntegrityError:
+            raise HTTPException(400, "Ten danh sach da ton tai")
+        conn.commit()
+        return {"id": cur.lastrowid, "name": name, "place_ids": []}
+    finally:
+        cur.close(); conn.close()
+
+
+@app.delete("/collections/{collection_id}")
+def delete_collection(collection_id: int, user: dict = Depends(current_user)):
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute("DELETE FROM collections WHERE id=%s AND user_id=%s", (collection_id, user["id"]))
+        conn.commit()
+        return {"ok": True}   # quán vẫn còn trong danh sách lớn
+    finally:
+        cur.close(); conn.close()
+
+
+@app.post("/collections/{collection_id}/places/{place_id}")
+def toggle_in_collection(collection_id: int, place_id: int, user: dict = Depends(current_user)):
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1 FROM collections WHERE id=%s AND user_id=%s", (collection_id, user["id"]))
+        if not cur.fetchone():
+            raise HTTPException(404, "Khong tim thay danh sach")
+        cur.execute("SELECT 1 FROM collection_places WHERE collection_id=%s AND place_id=%s",
+                    (collection_id, place_id))
+        if cur.fetchone():
+            cur.execute("DELETE FROM collection_places WHERE collection_id=%s AND place_id=%s",
+                        (collection_id, place_id))
+            conn.commit()
+            return {"in": False}
+        cur.execute("SELECT 1 FROM saves WHERE user_id=%s AND place_id=%s", (user["id"], place_id))
+        if not cur.fetchone():
+            raise HTTPException(400, "Hay luu quan truoc khi them vao danh sach con")
+        cur.execute("INSERT INTO collection_places (collection_id, user_id, place_id) VALUES (%s,%s,%s)",
+                    (collection_id, user["id"], place_id))
+        conn.commit()
+        return {"in": True}
+    finally:
+        cur.close(); conn.close()
 
 class HistoryIn(BaseModel):
     campus: str
