@@ -412,24 +412,23 @@
     justify-content: center;
 }
 
-.hx-save-btn {
-    align-self: flex-start;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
+.hx-save-icon {
+    display: grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    flex: none;
     border: 1px solid var(--hx-brown);
-    border-radius: 999px;
-    padding: 0.5rem 1.1rem;
+    border-radius: 50%;
     background: #fff;
     color: var(--hx-brown);
-    font: 700 0.95rem var(--font);
 }
 
-.hx-save-btn:hover {
-    background: var(--hx-beige);
-}
+    .hx-save-icon:hover {
+        background: var(--hx-beige);
+    }
 
-.hx-save-btn.is-saved {
-    background: var(--hx-brown);
-    color: var(--hx-beige);
-}
+    .hx-save-icon.is-saved {
+        background: var(--hx-brown);
+        color: var(--hx-beige);
+    }
