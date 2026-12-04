@@ -21,6 +21,19 @@ from input_understanding.schemas import ExtractedIntent, EmotionInfo
 client = TestClient(app)
 
 
+@pytest.mark.parametrize("offline", [True, False])
+def test_any_dish_search_clears_dish_filters(offline):
+    model = ExtractedIntent(campus="q5", food_name="mọi món")
+    with patch("app.extract_intent", return_value=model, side_effect=RuntimeError("offline") if offline else None):
+        data = client.post("/chat", json={
+            "message": "tôi có thể ăn mọi món ở quận 5",
+            "food_name": "phở bò", "suggested_foods": ["bún bò"], "budget": 40000,
+        }).json()
+    assert data["ready"] and data["campus"] == "q5"
+    assert data["food_name"] is None and data["suggested_foods"] == []
+    assert data["budget"] == 40000 and "mọi món" not in data["reply"]
+
+
 def test_named_place_after_campus_question():
     with patch("app.extract_intent", side_effect=RuntimeError("offline")):
         first = client.post("/chat", json={"message": "tôi muốn ăn cơm tấm"}).json()
