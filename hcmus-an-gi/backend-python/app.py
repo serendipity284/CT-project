@@ -55,7 +55,7 @@ from input_understanding.extractor import extract_intent
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
 from input_understanding.normalizer import parse_budget_bounds
-from input_understanding.food import slugify_food, extract_search_keywords, fallback_extract_food
+from input_understanding.food import accepts_any_dish, slugify_food, extract_search_keywords, fallback_extract_food
 
 import firebase_admin
 from firebase_admin import credentials, auth as fb_auth
@@ -1194,6 +1194,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     generated_reply = None
     pending_action = None
     normalized_message = normalize_text(message)
+    any_dish = accepts_any_dish(normalized_message)
     unlimited = {f"{key}_unlimited": True for key, pattern in UNLIMITED_PATTERNS.items()
                  if pattern.search(normalized_message)}
     if not regex_only:
@@ -1307,7 +1308,10 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         intent["preference"] = modifiers["preference"]
     if re.search(r"\b(?:tim|kiem)\b", normalized_message) and re.search(r"\b(?:khong|ko|chang) (?:con )?(?:buon|met|vui|stress|chan)\b", normalized_message):
         intent.update(intent="search_food", emotion=None)
-    if choice:
+    if any_dish:
+        intent.update(food_name=None, intent="search_food")
+        food_options = []
+    elif choice:
         intent["food_name"] = choice
     elif modifiers and normalize_text(intent.get("food_name") or "") in ("mon", "quan", "tim mon", "tim quan"):
         intent["food_name"] = previous.get("food_name")
@@ -1351,10 +1355,10 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     # Trường hợp emotion-based: trả lời cảm xúc nếu không đủ thông tin tìm kiếm
     emotion_reply, fallback_foods = _build_emotion_reply(intent)
     suggested_foods = body.suggested_foods
-    if food_display or decision in ("decline", "replace"):
+    if any_dish or food_display or decision in ("decline", "replace"):
         suggested_foods = []
     raw_food = fallback_extract_food(message).food_name if re.search(r"\b(hoặc|hoac|hay)\b", message, re.I) else None
-    if raw_food:
+    if raw_food and not any_dish:
         alternatives = re.split(r"\s+(?:hoặc|hoac|hay)\s+", raw_food, flags=re.I)
         if len(alternatives) > 1:
             food_options = alternatives
