@@ -439,3 +439,16 @@ export async function updateNameApi(name: string) {
   } catch { /* */ }
   return data;
 }
+
+export type Collection = { id: number; name: string; place_ids: number[] };
+
+export const fetchCollections = () => req<Collection[]>("/collections");
+
+export const createCollectionApi = (name: string) =>
+    req<Collection>("/collections", { method: "POST", body: JSON.stringify({ name }) });
+
+export const toggleInCollectionApi = (collectionId: number, placeId: number) =>
+    req<{ in: boolean }>(`/collections/${collectionId}/places/${placeId}`, { method: "POST" });
+
+export const deleteCollectionApi = (collectionId: number) =>
+    req<{ ok: boolean }>(`/collections/${collectionId}`, { method: "DELETE" });

@@ -16,7 +16,7 @@ SCHEMA_FILE = BASE_DIR.parent / "heana_schema.sql"
 # Thu tu: bang cha truoc, bang con sau
 TABLES = [
     "users", "user_preferences", "places", "ingredient_aliases", "dishes",
-    "alley_nodes", "alley_edges", "reviews", "saves", "search_history",
+    "alley_nodes", "alley_edges", "reviews", "saves", "collections", "collection_places", "search_history",
 ]
 JSON_COLUMNS = {("dishes", "ingredients"), ("user_preferences", "allergies")}
 
