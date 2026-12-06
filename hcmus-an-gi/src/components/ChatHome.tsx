@@ -6,7 +6,7 @@ import { UserAvatar } from "./UserAvatar";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
-type ResultPlace = Place & { meters: number; matchedDish?: string };
+type ResultPlace = Place & { meters: number; matchedDish?: string; allergyWarning?: string | null };
 
 type Props = {
   onNewChat: () => void;
@@ -270,6 +270,9 @@ export function ChatHome({
                                 <strong className="hx-card-name">{p.name}</strong>
                                 <span className="hx-card-price">{p.matchedDish ?? priceShort(p)}</span>
                                 <div className="hx-card-meta">
+                                  {p.allergyWarning && (
+  <span className="hx-card-warn" title={p.allergyWarning}>⚠ {p.allergyWarning}</span>
+)}
                                   <span className="hx-rate">
                                     {r ? r.avg.toFixed(1) : "—"} <Star />
                                   </span>
