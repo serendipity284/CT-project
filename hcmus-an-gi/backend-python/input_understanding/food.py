@@ -115,6 +115,20 @@ def _name(fragment: str) -> Optional[str]:
     return value or None
 
 
+# Match an affirmative, unrestricted choice followed by an optional search filter.
+# Anchoring the clause keeps negations and qualified dishes like "mọi món chay" distinct.
+_ANY_DISH = re.compile(
+    r"^(?:(?:toi|minh|em)\s+)?(?:(?:co the|muon)\s+)?(?:an\s+)?"
+    r"(?:(?:moi|tat ca cac|tat ca) mon(?: an)?|(?:bat ky|bat ki) mon(?: an)? nao|"
+    r"mon (?:gi|nao) (?:cung (?:duoc|ok)|cung an duoc)|gi cung duoc)"
+    r"(?: deu duoc| cung duoc)?(?=$|[,.!?]|\s+(?:o|tai|gan|quan 5|q5|duoi|trong|ngan sach|ban kinh|nhe|nha)\b)"
+)
+
+
+def accepts_any_dish(normalized_message: str) -> bool:
+    return bool(_ANY_DISH.match(normalized_message.strip()))
+
+
 def fallback_extract_food(text: str) -> FoodExtractionResult:
     text = unicodedata.normalize("NFC", text.strip())
     # Remove filter clauses before extracting a dish or venue from the same turn.
