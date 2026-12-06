@@ -82,6 +82,7 @@ if __name__ == "__main__":
 
 
 INGREDIENT_SYNONYMS: dict[str, str] = {
+    "thịt" : "thịt heo",
     "heo": "thịt heo",
     "thit heo": "thịt heo",
     "thịt lợn": "thịt heo",
@@ -221,17 +222,19 @@ def canonical_ingredient(raw: str) -> str:
     if not raw:
         return ""
     cleaned = re.sub(r"\s+", " ", raw.strip().lower())
+    # Bỏ tiền tố "với / món" do người dùng gõ: "với cơm" -> "cơm"
+    cleaned = re.sub(r"^(?:với|voi|món|mon)\s+", "", cleaned)
+    if not cleaned:
+        return ""
     if cleaned in INGREDIENT_SYNONYMS:
         return INGREDIENT_SYNONYMS[cleaned]
     no_accent = strip_accents(cleaned)
     if no_accent in INGREDIENT_SYNONYMS:
         return INGREDIENT_SYNONYMS[no_accent]
-    # Kiểm tra khớp cụm từ bên trong (VD: "cơm sườn bì chả" -> chứa "sườn", "bì", "chả")
     for k, v in INGREDIENT_SYNONYMS.items():
         if len(k) >= 3 and re.search(rf"\b{re.escape(k)}\b", cleaned):
             return v
     return cleaned
-
 
 def canonical_allergen_list(items: list[str] | None) -> list[str]:
     if not items:

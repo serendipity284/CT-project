@@ -167,15 +167,18 @@ def has_allergy_conflict(
     return len(find_dish_allergen_hits(dummy, canon_allergies)) > 0
 
 
-def is_core_cuisine_allergic(place: PlaceCandidate, canon_allergies: set[str]) -> bool:
-    """Kiểm tra Tầng 1: Tên quán / loại hình đặc trưng có chuyên món gây dị ứng không."""
+import re
+
+def is_core_cuisine_allergic(place, canon_allergies):
     if not canon_allergies:
         return False
-    name_low = (place.name or "").lower()
-    cuisine_low = (place.cuisine or "").lower()
+    hay = f"{_norm_text(place.name)} {_norm_text(place.cuisine)}"
     for allergen in canon_allergies:
+        a = _norm_text(allergen)
+        if a and re.search(rf"\b{re.escape(a)}\b", hay):
+            return True
         for kw in CORE_CUISINE_ALLERGEN_MAP.get(allergen, []):
-            if kw in name_low or kw in cuisine_low:
+            if kw in (place.name or "").lower() or kw in (place.cuisine or "").lower():
                 return True
     return False
 
@@ -310,11 +313,7 @@ def hard_filter(
             safe_ratio = len(allergy_safe_dishes) / total_menu_dishes
             place.allergy_penalty = max(0.4, round(safe_ratio, 2))
             hit_str = ", ".join(sorted(matched_allergens_in_menu))
-            place.allergy_warning = (
-                f"Cảnh báo an toàn: Quán có bán món chứa {hit_str}. "
-                f"Đã ẩn {unsafe_dish_count} món không an toàn; vui lòng dặn quán tránh nhiễm chéo."
-            )
-
+            place.allergy_warning = f"Đã ẩn {unsafe_dish_count} món chứa thành phần dị ứng ({hit_str})"
         # 3. Lọc theo tên món & khoảng giá [min_price, max_price] trên tập món an toàn
         valid_dishes: list[DishCandidate] = []
         for dish in allergy_safe_dishes:
@@ -481,3 +480,4 @@ def suggest_relaxation(
         "has_results": original_count > 0,
         "suggestions": suggestions,
     }
+

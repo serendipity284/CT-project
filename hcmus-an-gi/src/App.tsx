@@ -190,15 +190,15 @@ function containsKeyword(haystack: string, keyword: string): boolean {
 
 function extractChatAllergies(text: string): string[] {
   const m = text.match(
-    /(?:dị ứng|di ung|không ăn được|khong an duoc|kiêng|kieng|tránh|tranh)\s+([^,.!?]+)/i
+    /(?:dị ứng|di ung|không ăn được|khong an duoc|kiêng|kieng|tránh|tranh)\s+(?:với\s+|voi\s+|món\s+|mon\s+)?([^,.!?]+)/i
   );
   if (!m) return [];
   return m[1]
+    .split(/\s+(?:cho|giúp|tìm|ở|tại|gần)\b/i)[0]   // cắt "cho mình quán..." nếu không có dấu phẩy
     .split(/\s*(?:,|và|va|hoặc|hoac|hay|\+)\s*/i)
     .map((s) => s.trim())
     .filter((s) => s.length >= 2);
 }
-
 /** 2. Kiểm tra một MÓN cụ thể có chứa thành phần dị ứng hay không */
 function isDishAllergic(
   dish: { name?: string; ingredients?: string[] },
@@ -616,7 +616,12 @@ const detailedPlaces = await Promise.all(
       const diff = sortBy === "price_asc" ? comparePrice(a, b) : b.price_max - a.price_max || b.price_min - a.price_min;
       return diff || a.meters - b.meters;
     });
-    return list.map(p => ({ ...p, meters: Math.round(p.meters), matchedDish: matchedLabels.get(p.id) }));
+    return list.map(p => ({
+  ...p,
+  meters: Math.round(p.meters),
+  matchedDish: matchedLabels.get(p.id),
+  allergyWarning: serverOrder?.get(p.id)?.row.allergy_warning ?? null,
+}));
   }, [walkingSearch, walkingKey, walkingResult, places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
       browsingDirectory, directoryHistoryFilter, chatFilter, pendingAction, intent, userLoc.origin.lat, userLoc.origin.lng, allAllergies, serverResults, pref, ratings]);
 
