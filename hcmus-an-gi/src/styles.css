@@ -695,3 +695,34 @@ textarea.field { resize: vertical; font: inherit; }
         transform: rotate(360deg);
     }
 }
+
+.col-picker {
+    position: relative;
+}
+
+.col-x {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: #f4efe6;
+    color: #4b3a2e;
+}
+
+    .col-x:hover {
+        background: #e4d9cc;
+    }
+
+.col-picker h3 {
+    padding-right: 2.4rem;
+}
+
+.sv-opt:disabled {
+    opacity: 0.55;
+    cursor: default;
+}

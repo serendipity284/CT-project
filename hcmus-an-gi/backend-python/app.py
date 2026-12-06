@@ -139,6 +139,38 @@ def ensure_review_moderation_column():
 
 
 @app.on_event("startup")
+def ensure_collection_tables():
+    """Tự tạo bảng danh sách con nếu DB chưa có."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS collections ("
+            "id INT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64) NOT NULL, "
+            "name VARCHAR(80) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "UNIQUE KEY uk_col_user_name (user_id, name), "
+            "CONSTRAINT fk_col_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS collection_places ("
+            "collection_id INT NOT NULL, user_id VARCHAR(64) NOT NULL, place_id INT NOT NULL, "
+            "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (collection_id, place_id), "
+            "CONSTRAINT fk_cp_col FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE, "
+            "CONSTRAINT fk_cp_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.on_event("startup")
 def start_ingredient_scan():
     stop = Event()
     worker = Thread(target=poll_missing_ingredients, args=(stop,), daemon=True,
@@ -906,6 +938,10 @@ def toggle_save(place_id: int, user: dict = Depends(current_user)):
             (user["id"], place_id),
         )
         if cur.fetchone():
+            cur.execute(
+                "DELETE FROM saves WHERE user_id = %s AND place_id = %s",
+                (user["id"], place_id),
+            )
             cur.execute(
                 "DELETE FROM saves WHERE user_id = %s AND place_id = %s",
                 (user["id"], place_id),

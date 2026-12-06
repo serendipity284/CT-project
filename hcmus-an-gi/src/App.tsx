@@ -18,8 +18,9 @@ import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
 import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
-import { updateNameApi } from "./lib/api";
+import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
+import { CollectionPicker } from "./components/CollectionPicker";
 
 import {
   apiEnabled, 
@@ -27,6 +28,7 @@ import {
   fetchPlaces as apiFetchPlaces,
   fetchReviews as apiFetchReviews,
   fetchSaves as apiFetchSaves,
+  fetchCollections as apiFetchCollections,
   getApiUser,
 
   health as apiHealth,
@@ -276,7 +278,10 @@ export default function App() {
     }, [user?.id, useApi]);
   const [places, setPlaces] = useState<Place[]>(() => initialPlaces());
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [saved, setSaved] = useState<number[]>([]);
+    const [saved, setSaved] = useState<number[]>([]);
+    const [collections, setCollections] = useState<Collection[]>([]);
+    const [pickerPlaceId, setPickerPlaceId] = useState<number | null>(null);
+    const [activeCollection, setActiveCollection] = useState<number | null>(null); // lọc ở tab "Của tôi"
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [campus, setCampus] = useState<CampusId>("q5");
   const userLoc = useUserLocation(campus);
@@ -680,6 +685,11 @@ const detailedPlaces = await Promise.all(
       .catch(() => setSavedApi([]));
   }, [useApi, user, saved]);
 
+    useEffect(() => {
+        if (!useApi || !user) { setCollections([]); return; }
+        fetchCollections().then(setCollections).catch(() => setCollections([]));
+    }, [useApi, user, saved]);
+
  
   useEffect(() => {
     if (!user || !useApi) return;
@@ -1051,18 +1061,35 @@ const detailedPlaces = await Promise.all(
         ? "Vị trí chỉ định vị gần đúng. Hãy kiểm tra bằng link Google Maps hoặc dán link ghim của quán rồi gửi lại."
         : "Đã định vị theo địa chỉ. Quán chỉ hiện trong danh sách nếu nằm trong bán kính đang chọn.";
 
-  async function toggleSavedPlace(placeId: number) {
-    if (!user) return;
-    if (useApi) {
-      try {
-        await toggleSaveApi(placeId);
-        setSaved(await apiFetchSaves());
-      } catch (e) {
-        setApiError(e instanceof Error ? e.message : "Lỗi lưu quán");
-      }
-    } else {
-      setSaved(toggleSave(user.id, placeId));
+    async function toggleSavedPlace(placeId: number) {
+        if (!user) return;
+        if (useApi) {
+            try {
+                const res = await toggleSaveApi(placeId);
+                setSaved(await apiFetchSaves());
+                if (res.saved) setPickerPlaceId(placeId);     // vừa lưu -> hỏi danh sách con
+                else setCollections(await fetchCollections()); // vừa bỏ lưu -> server đã gỡ khỏi danh sách con
+            } catch (e) {
+                setApiError(e instanceof Error ? e.message : "Lỗi lưu quán");
+            }
+        } else {
+            setSaved(toggleSave(user.id, placeId));
+        }
     }
+
+    async function addToCollection(collectionId: number) {
+        if (pickerPlaceId == null) return;
+        await toggleInCollectionApi(collectionId, pickerPlaceId);
+        setCollections(await fetchCollections());
+        setPickerPlaceId(null);
+    }
+
+    async function createCollectionAndAdd(name: string) {
+        if (pickerPlaceId == null) return;
+        const col = await createCollectionApi(name);
+        await toggleInCollectionApi(col.id, pickerPlaceId);
+        setCollections(await fetchCollections());
+        setPickerPlaceId(null);
     }
 
     async function changeName(name: string) {
@@ -1562,7 +1589,20 @@ const detailedPlaces = await Promise.all(
             onToggleSave={() => void toggleSavedPlace(active.id)}
             onNeedLogin={() => setPage("login")}
           />
-        )}
+            )}
+            {pickerPlaceId != null && (() => {
+                const p = places.find((x) => x.id === pickerPlaceId);
+                return (
+                    <CollectionPicker
+                        placeId={pickerPlaceId}
+                        placeName={p?.name ?? "quán"}
+                        collections={collections}
+                        onPick={addToCollection}
+                        onCreate={createCollectionAndAdd}
+                        onClose={() => setPickerPlaceId(null)}   // X: giữ quán ở danh sách chung
+                    />
+                );
+            })()}
       </>
     );
   }
@@ -2142,7 +2182,20 @@ const detailedPlaces = await Promise.all(
               )}
               {user && (
                 <>
-                  <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
+                 <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
+                               {useApi && collections.length > 0 && (
+                                      <div className="row wrap">
+                                          <button type="button" className={activeCollection === null ? "chip is-on" : "chip"}
+                                              onClick={() => setActiveCollection(null)}>Tất cả</button>
+                                          {collections.map((c) => (
+                                              <button key={c.id} type="button"
+                                                  className={activeCollection === c.id ? "chip is-on" : "chip"}
+                                                  onClick={() => setActiveCollection(c.id)}>
+                                                  {c.name} ({c.place_ids.length})
+                                              </button>
+                                          ))}
+                                      </div>
+                                  )}
                   {savedPlaces.length === 0 && (
                     <p className="muted">Chưa lưu quán nào. Mở một quán và bấm biểu tượng dấu trang.</p>
                   )}
@@ -2157,7 +2210,10 @@ const detailedPlaces = await Promise.all(
                       }}
                     />
                   ) : (
-                    savedPlaces.map((p) => (
+                    savedPlaces
+                      .filter((p) => activeCollection === null ||
+                      collections.find((c) => c.id === activeCollection)?.place_ids.includes(p.id))
+                      .map((p) => (
                       <button
                         key={p.id}
                         type="button"
