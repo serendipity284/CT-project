@@ -1,6 +1,6 @@
 import { continuesSearch, matchesDish, openAt } from "./lib/chat-search";
 import { useCallback, useEffect, useMemo,useRef, useState } from "react";
-import { Bookmark, RefreshCw, Send } from "lucide-react";
+import { Bookmark, RefreshCw, Send, Trash2 } from "lucide-react";
 import {
   BUDGET_PRESETS,
   CAMPUSES,
@@ -18,7 +18,7 @@ import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
 import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
-import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, type Collection } from "./lib/api";
+import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
 import { CollectionPicker } from "./components/CollectionPicker";
 
@@ -282,7 +282,10 @@ export default function App() {
     const [collections, setCollections] = useState<Collection[]>([]);
     const [pickerPlaceId, setPickerPlaceId] = useState<number | null>(null);
     const [activeCollection, setActiveCollection] = useState<number | null>(null); // lọc ở tab "Của tôi"
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+    const [history, setHistory] = useState<HistoryItem[]>([]);
+    const [deleteTarget, setDeleteTarget] = useState<Collection | null>(null);
+    const [deleting, setDeleting] = useState(false);
+    const [deleteErr, setDeleteErr] = useState("");
   const [campus, setCampus] = useState<CampusId>("q5");
   const userLoc = useUserLocation(campus);
   const [budgetMin, setBudgetMin] = useState<number | null>(null);
@@ -1095,6 +1098,21 @@ const detailedPlaces = await Promise.all(
         await toggleInCollectionApi(col.id, pickerPlaceId);
         setCollections(await fetchCollections());
         setPickerPlaceId(null);
+    }
+    async function removeCollection() {
+        if (!deleteTarget) return;
+        setDeleting(true);
+        setDeleteErr("");
+        try {
+            await deleteCollectionApi(deleteTarget.id);
+            setCollections((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+            if (activeCollection === deleteTarget.id) setActiveCollection(null);
+            setDeleteTarget(null);
+        } catch (e) {
+            setDeleteErr(e instanceof Error ? e.message : "Không xóa được danh sách");
+        } finally {
+            setDeleting(false);
+        }
     }
 
     async function changeName(name: string) {
@@ -2188,17 +2206,27 @@ const detailedPlaces = await Promise.all(
               {user && (
                 <>
                  <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
-                               {useApi && collections.length > 0 && (
+                                  {useApi && collections.length > 0 && (
                                       <div className="row wrap">
                                           <button type="button" className={activeCollection === null ? "chip is-on" : "chip"}
                                               onClick={() => setActiveCollection(null)}>Tất cả</button>
-                                          {collections.map((c) => (
-                                              <button key={c.id} type="button"
-                                                  className={activeCollection === c.id ? "chip is-on" : "chip"}
-                                                  onClick={() => setActiveCollection(c.id)}>
-                                                  {c.name} ({c.place_ids.length})
-                                              </button>
-                                          ))}
+                                          {collections.map((c) => {
+                                              const on = activeCollection === c.id;
+                                              return (
+                                                  <span key={c.id} className={on ? "col-chip is-on" : "col-chip"}>
+                                                      <button type="button" className="col-chip-main" onClick={() => setActiveCollection(c.id)}>
+                                                          {c.name} ({c.place_ids.length})
+                                                      </button>
+                                                      {on && (
+                                                          <button type="button" className="col-chip-del"
+                                                              aria-label={`Xóa danh sách ${c.name}`} title="Xóa danh sách"
+                                                              onClick={() => { setDeleteErr(""); setDeleteTarget(c); }}>
+                                                              <Trash2 size={14} />
+                                                          </button>
+                                                      )}
+                                                  </span>
+                                              );
+                                          })}
                                       </div>
                                   )}
                   {savedPlaces.length === 0 && (
@@ -2270,7 +2298,23 @@ const detailedPlaces = await Promise.all(
             </div>
           )}
 
-
+                  {deleteTarget && (
+                      <div className="sv-overlay" role="alertdialog" aria-modal="true"
+                          onClick={() => !deleting && setDeleteTarget(null)}>
+                          <div className="sv-card" onClick={(e) => e.stopPropagation()}>
+                              <h3>Xóa danh sách "{deleteTarget.name}"?</h3>
+                              {deleteErr && <p className="error">{deleteErr}</p>}
+                              <div className="row">
+                                  <button type="button" className="chip grow" disabled={deleting}
+                                      onClick={() => setDeleteTarget(null)}>Giữ lại</button>
+                                  <button type="button" className="btn-danger grow" disabled={deleting}
+                                      onClick={() => void removeCollection()}>
+                                      {deleting ? "Đang xóa…" : "Xóa danh sách"}
+                                  </button>
+                              </div>
+                          </div>
+                      </div>
+                  )}
         </main>
 
         {/* CỘT PHẢI: THANH DANH MỤC CHUYỂN MỤC */}
