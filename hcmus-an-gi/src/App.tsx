@@ -21,6 +21,7 @@ import { Loader2 } from "lucide-react";
 import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
 import { CollectionPicker } from "./components/CollectionPicker";
+import { AccountMenu } from "./components/AccountMenu";
 
 import {
   apiEnabled, 
@@ -1645,24 +1646,22 @@ const detailedPlaces = await Promise.all(
             <RefreshCw size={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
             Tải quán mới
           </button>
-          {user ? (
-            <>
-              <span className="muted">{user.name}</span>
-              <button
-                className="chip"
-                type="button"
-                onClick={() => {
-                    doLogout();
-                }}
-              >
-                Đăng xuất
-              </button>
-            </>
-          ) : (
-            <button className="btn-primary" type="button" onClick={() => setPage("login")}>
-              Đăng nhập
-            </button>
-          )}
+                  {user ? (
+                      <AccountMenu
+                          name={user.name}
+                          avatarUrl={avatarUrl}
+                          size={40}
+                          showName={false}
+                          onProfile={() => setScreen("profile")}
+                          onMine={() => setTab("me")}
+                          onSurvey={() => startSurvey(false)}
+                          onLogout={doLogout}
+                      />
+                  ) : (
+                      <button className="btn-primary" type="button" onClick={() => setPage("login")}>
+                          Đăng nhập
+                      </button>
+                  )}
         </div>
       </header>
       
@@ -2316,36 +2315,6 @@ const detailedPlaces = await Promise.all(
                       </div>
                   )}
         </main>
-
-        {/* CỘT PHẢI: THANH DANH MỤC CHUYỂN MỤC */}
-        <aside className="right-nav-sidebar">
-          <p className="nav-sidebar-title">Danh mục</p>
-          <div className="right-tabs">
-            {(["list", "chat", "contribute", "me"] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={tab === id ? "right-tab-btn is-on" : "right-tab-btn"}
-                onClick={() => {
-                  if (id === "chat") {
-                    setScreen("chat");
-                  } else {
-                    if (id === "list") setDirectoryHistoryFilter(false);
-                    setTab(id);
-                  }
-                }}
-              >
-                {id === "list"
-                  ? "Danh sách quán"
-                  : id === "chat"
-                    ? "Khung chat trợ lý"
-                    : id === "contribute"
-                      ? "Thêm mới quán"
-                      : "Của tôi"}
-              </button>
-            ))}
-          </div>
-        </aside>
       </div>
       </div>
   );

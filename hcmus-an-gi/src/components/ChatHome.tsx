@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList } from "lucide-react";
 import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
-import { UserAvatar } from "./UserAvatar";
+import { AccountMenu } from "./AccountMenu";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
@@ -78,24 +78,7 @@ export function ChatHome({
     userName, userAvatar, onProfile, distanceStatus, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
 }: Props) {
     const [open, setOpen] = useState(false);
-    const [accOpen, setAccOpen] = useState(false);
-    const accRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        if (!accOpen) return;
-        const onDown = (e: MouseEvent) => {
-            if (!accRef.current?.contains(e.target as Node)) setAccOpen(false);
-        };
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setAccOpen(false);
-        };
-        document.addEventListener("mousedown", onDown);
-        document.addEventListener("keydown", onKey);
-        return () => {
-            document.removeEventListener("mousedown", onDown);
-            document.removeEventListener("keydown", onKey);
-        };
-    }, [accOpen]);
   // popup bên phải danh sách: quán đang chọn + vị trí dọc (px, tính từ đầu khung danh sách)
   const [pop, setPop] = useState<{ id: number; top: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -136,46 +119,14 @@ export function ChatHome({
         <h1 className="hx-logo">HCMUS ĂN GÌ</h1>
               <div className="hx-auth">
                   {userName ? (
-                      <div className="hx-account" ref={accRef}>
-                          <button
-                              type="button"
-                              className="hx-account-btn"
-                              aria-haspopup="menu"
-                              aria-expanded={accOpen}
-                              onClick={() => setAccOpen((v) => !v)}
-                          >
-                              <span className="hx-user">{userName}</span>
-                              <UserAvatar name={userName} url={userAvatar} size={44} />
-                          </button>
-                          {accOpen && (
-                              <ul className="hx-dropdown" role="menu">
-                                  <li role="none">
-                                      <button type="button" role="menuitem"
-                                          onClick={() => { setAccOpen(false); onProfile(); }}>
-                                          Trang cá nhân
-                                      </button>
-                                  </li>
-                                  <li role="none">
-                                      <button type="button" role="menuitem"
-                                          onClick={() => { setAccOpen(false); onNavigate("me"); }}>
-                                          Của tôi
-                                      </button>
-                                  </li>
-                                  <li role="none">
-                                      <button type="button" role="menuitem"
-                                          onClick={() => { setAccOpen(false); onSurvey(); }}>
-                                          Khảo sát
-                                      </button>
-                                  </li>
-                                  <li role="none">
-                                      <button type="button" role="menuitem" className="danger"
-                                          onClick={() => { setAccOpen(false); onLogout(); }}>
-                                          Đăng xuất
-                                      </button>
-                                  </li>
-                              </ul>
-                          )}
-                      </div>
+                      <AccountMenu
+                          name={userName}
+                          avatarUrl={userAvatar}
+                          onProfile={onProfile}
+                          onMine={() => onNavigate("me")}
+                          onSurvey={onSurvey}
+                          onLogout={onLogout}
+                      />
                   ) : (
                       <button type="button" className="hx-auth-btn" onClick={onLogin}>
                           ĐĂNG KÝ / ĐĂNG NHẬP
