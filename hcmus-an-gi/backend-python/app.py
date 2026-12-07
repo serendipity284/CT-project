@@ -1043,7 +1043,7 @@ def list_history(user: dict = Depends(current_user)):
     try:
         cur.execute(
             "SELECT id, campus, budget, radius_m, required_dish, query_text AS query, result_count, created_at FROM search_history "
-            "WHERE user_id = %s ORDER BY id DESC LIMIT 30",
+            "WHERE user_id = %s ORDER BY id DESC LIMIT 10",
             (user["id"],),
         )
         return cur.fetchall()
@@ -1063,6 +1063,15 @@ def add_history(body: HistoryIn, user: dict = Depends(current_user)):
             "INSERT INTO search_history (user_id, campus, budget, radius_m, query_text) "
             "VALUES (%s, %s, %s, %s, %s)",
             (user["id"], body.campus, body.budget, body.radius_m, body.query[:300]),
+        )
+        # Chỉ giữ 10 lần tìm mới nhất của user, xóa các lần cũ hơn
+        cur.execute(
+            "DELETE FROM search_history WHERE user_id = %s AND id NOT IN ("
+            "  SELECT id FROM ("
+            "    SELECT id FROM search_history WHERE user_id = %s ORDER BY id DESC LIMIT 10"
+            "  ) AS keep_rows"
+            ")",
+            (user["id"], user["id"]),
         )
         conn.commit()
         return {"ok": True}
