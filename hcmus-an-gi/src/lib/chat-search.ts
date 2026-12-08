@@ -30,9 +30,3 @@ export function matchesDish(dish: ApiDish, names: string[], preference?: string,
     default: return true;
   }
 }
-
-export function continuesSearch(text: string) {
-  const phrase = words(text).trim();
-  if (/\b(?:gan hon|re hon|mac hon|trong so do|trong danh sach)\b/.test(phrase)) return true;
-  return /^(?:gan hon|gan nhat|re hon|re nhat|mac nhat|dat nhat|doi|chuyen|con |chi |loc |sap xep|duoi |tren |tu \d|\d|trong |ban kinh|ngan sach|khong gioi han|bo gioi han|o |q5|quan 5|lang|mon thu|khong cay|it cay|mo cua)/.test(phrase);
-}
