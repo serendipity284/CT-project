@@ -31,6 +31,7 @@ import {
   fetchSaves as apiFetchSaves,
   fetchCollections as apiFetchCollections,
   getApiUser,
+  apiSessionExpiresAt,
 
   health as apiHealth,
   login as apiLogin,
@@ -74,6 +75,7 @@ import {
   addHistory,
   addReview,
   getCurrentUser,
+  sessionExpiresAt,
   getHistory,
   getReviews,
   getSaves,
@@ -104,6 +106,7 @@ import {
   signInWithEmailAndPassword,
   sendEmailVerification,
   updateProfile,
+  signOut as firebaseSignOut,
 } from "firebase/auth";
 import { loginWithFirebaseToken } from "./lib/api";
 
@@ -269,12 +272,26 @@ function shouldExcludePlace(place: Place, allergies: string[], preference?: stri
 }
 
 
+/** Đọc phiên đã lưu khi mở web; quá 7 ngày thì xóa và bắt đăng nhập lại. */
+function restoreSession(useApi: boolean): User | null {
+  const stored = useApi ? getApiUser() : getCurrentUser();
+  const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+  if (stored && Date.now() < expiresAt) return stored;
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else {
+    signOut();
+  }
+  return null;
+}
+
 export default function App() {
   const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
   const useApi = apiEnabled();
   
   const [apiError, setApiError] = useState("");
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => restoreSession(useApi));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
  useEffect(() => { if (!user || !useApi) { setAvatarUrl(null); return; }
@@ -428,7 +445,7 @@ const detailedPlaces = await Promise.all(
     await u.reload();                       // lấy trạng thái mới nhất từ Firebase
     if (!u.emailVerified) return;
     const stored = getApiUser() as { email_verified?: boolean } | null;
-    if (stored?.email_verified) return;     // đã đồng bộ rồi, khỏi gọi lại
+    if (!stored || stored.email_verified) return; // đã đăng xuất hoặc đã đồng bộ thì thôi
     const data = await loginWithFirebaseToken(await u.getIdToken(true));
     setUser(data.user);                     // JWT mới có ev = true, DB cập nhật = 1
   }
@@ -441,6 +458,22 @@ const detailedPlaces = await Promise.all(
     window.removeEventListener("focus", run);
   };
 }, [useApi]);
+
+  // Hết 7 ngày kể từ lúc đăng nhập thì tự đăng xuất, kể cả khi tab đang mở
+  useEffect(() => {
+    if (!user) return;
+    const check = () => {
+      const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+      if (Date.now() >= expiresAt) doLogout();
+    };
+    const left = (useApi ? apiSessionExpiresAt() : sessionExpiresAt()) - Date.now();
+    const timer = window.setTimeout(check, Math.max(0, left));
+    window.addEventListener("focus", check); // máy ngủ làm timer trễ
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [user, useApi]);
 
   useEffect(() => {
     if (!user) {
@@ -776,8 +809,10 @@ const detailedPlaces = await Promise.all(
   }
 
   function doLogout() {
-  if (useApi) logoutApi();
-  else signOut();
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else signOut();
   setUser(null);
   setPref(DEFAULT_PREFERENCE);
   guestAnswers.current = null;
