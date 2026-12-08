@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any, Optional
-
+import re
 from services.ingredient_names import canonical_allergen_list, canonical_ingredient
 
 import unicodedata
@@ -31,7 +31,14 @@ CORE_CUISINE_ALLERGEN_MAP: dict[str, list[str]] = {
     "cá": ["bún cá", "cháo cá", "cá viên", "bánh canh cá"],
 }
 
+VEGETARIAN_EXCLUDED_ALLERGENS: list[str] = [
+    "thịt heo", "thịt bò", "thịt gà", "hải sản", "tôm", "cua", "cá", "trứng", "mắm tôm", "mắm ruốc"
+]
 
+def _is_vegetarian_label(text: str) -> bool:
+    """Nhận diện nhãn 'chay' (VD: 'Cơm sườn chay', 'Quán chay Tâm Đức', 'Vegan') để tránh lọc nhầm."""
+    norm = _norm_text(text)
+    return bool(re.search(r"\b(chay|vegan|vegetarian)\b", norm))
 # ------------------------------------------------------------
 # Data structures
 # ------------------------------------------------------------
@@ -167,7 +174,7 @@ def has_allergy_conflict(
     return len(find_dish_allergen_hits(dummy, canon_allergies)) > 0
 
 
-import re
+
 
 def is_core_cuisine_allergic(place, canon_allergies):
     if not canon_allergies:
@@ -230,6 +237,7 @@ def linear_freshness(updated_at: datetime, max_days: int = 120) -> float:
 # Core Pipeline
 # ------------------------------------------------------------
 
+# 2. Cập nhật hàm hard_filter và rank_places:
 def hard_filter(
     candidates: list[PlaceCandidate],
     allergies: list[str],
@@ -240,22 +248,33 @@ def hard_filter(
     user_lat: Optional[float] = None,
     user_lng: Optional[float] = None,
     max_radius_m: Optional[float] = None,
+    preference: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> list[PlaceCandidate]:
-    """
-    Hard Constraint Filter:
-      1. Lọc tên quán (nếu user chỉ định quán) & bán kính (nếu có)
-      2. Lọc dị ứng 3 tầng
-      3. Lọc từng món trong menu khớp tên món + khoảng giá [min_price, max_price]
-    """
     result: list[PlaceCandidate] = []
     req_norm = _norm_text(required_dish or "")
+    if req_norm in {"man", "an man", "mon man", "chay", "an chay", "mon chay", "mon an", "do an"}:
+        req_norm = ""
     place_norm = _norm_text(place_name or "")
-    canon_allergies = set(canonical_allergen_list(allergies))
+
+    is_veg_mode = (preference == "chay")
+    is_non_veg_mode = (preference == "man")
+
+    # Nếu ăn chay: gộp dị ứng cá nhân + nhóm động vật ("thịt heo", "thịt bò", "thịt gà", "hải sản"...)
+    effective_allergies = list(allergies or [])
+    if is_veg_mode:
+        effective_allergies.extend(VEGETARIAN_EXCLUDED_ALLERGENS)
+    canon_allergies = set(canonical_allergen_list(effective_allergies))
+    personal_canon_allergies = set(canonical_allergen_list(allergies or []))
 
     for place in candidates:
         place.allergy_penalty = 1.0
         place.allergy_warning = None
+        place_is_veg = _is_vegetarian_label(f"{place.name} {place.cuisine}")
+
+        # Case "Ăn mặn": Không lọc nguyên liệu mặn, nhưng ẩn các quán thuần chay
+        if is_non_veg_mode and place_is_veg:
+            continue
 
         # 0. Lọc theo tên quán nếu có
         if place_norm and place_norm not in _norm_text(place.name):
@@ -269,8 +288,10 @@ def hard_filter(
             if max_radius_m is not None and place.distance_m > max_radius_m:
                 continue
 
-        # 1A. Tầng 1 dị ứng: Tên quán / loại hình cốt lõi
-        if is_core_cuisine_allergic(place, canon_allergies):
+        # 1A. Tầng 1 dị ứng / chế độ ăn:
+        # Nếu là quán thuần chay -> chỉ kiểm tra dị ứng cá nhân, bỏ qua rule loại quán mặn
+        tier1_allergies = personal_canon_allergies if (is_veg_mode and place_is_veg) else canon_allergies
+        if is_core_cuisine_allergic(place, tier1_allergies):
             continue
 
         # 2. Quán chưa có thực đơn chi tiết -> fallback theo thông tin tổng quan của quán
@@ -281,8 +302,11 @@ def hard_filter(
                 continue
             if max_price is not None and place.price_min > 0 and place.price_min > max_price:
                 continue
-            if canon_allergies:
-                allergen_str = ", ".join(sorted(canon_allergies))
+            if is_veg_mode and not place_is_veg:
+                place.allergy_penalty = 0.75
+                place.allergy_warning = "Chế độ ăn chay: Quán chưa có thực đơn chi tiết, vui lòng hỏi kỹ quán trước khi dùng."
+            elif personal_canon_allergies:
+                allergen_str = ", ".join(sorted(personal_canon_allergies))
                 place.allergy_penalty = 0.75
                 place.allergy_warning = (
                     f"Lưu ý dị ứng ({allergen_str}): Quán chưa có thực đơn chi tiết, "
@@ -292,14 +316,17 @@ def hard_filter(
             result.append(place)
             continue
 
-        # 1B. Lọc dị ứng từng món trong thực đơn
+        # 1B. Lọc từng món trong thực đơn
         total_menu_dishes = len(place.matched_dishes)
         allergy_safe_dishes: list[DishCandidate] = []
         unsafe_dish_count = 0
         matched_allergens_in_menu: set[str] = set()
 
         for dish in place.matched_dishes:
-            hits = find_dish_allergen_hits(dish, canon_allergies)
+            dish_is_veg = place_is_veg or _is_vegetarian_label(dish.dish_name)
+            # Món có chữ "chay" (VD: "Bún bò chay") -> chỉ lọc theo dị ứng cá nhân, không bị chặn bởi từ khóa "bò/sườn/chả"
+            check_set = personal_canon_allergies if (is_veg_mode and dish_is_veg) else canon_allergies
+            hits = find_dish_allergen_hits(dish, check_set)
             if hits:
                 unsafe_dish_count += 1
                 matched_allergens_in_menu.update(hits)
@@ -312,8 +339,12 @@ def hard_filter(
         if unsafe_dish_count > 0:
             safe_ratio = len(allergy_safe_dishes) / total_menu_dishes
             place.allergy_penalty = max(0.4, round(safe_ratio, 2))
-            hit_str = ", ".join(sorted(matched_allergens_in_menu))
-            place.allergy_warning = f"Đã ẩn {unsafe_dish_count} món chứa thành phần dị ứng ({hit_str})"
+            if is_veg_mode and not personal_canon_allergies:
+                place.allergy_warning = f"Đã ẩn {unsafe_dish_count} món mặn theo chế độ ăn chay"
+            else:
+                hit_str = ", ".join(sorted(matched_allergens_in_menu))
+                place.allergy_warning = f"Đã ẩn {unsafe_dish_count} món không phù hợp ({hit_str})"
+
         # 3. Lọc theo tên món & khoảng giá [min_price, max_price] trên tập món an toàn
         valid_dishes: list[DishCandidate] = []
         for dish in allergy_safe_dishes:
@@ -415,6 +446,7 @@ def rank_places(
     max_price: Optional[int] = None,
     max_radius_m: Optional[float] = 2000.0,
     top_k: int = 50,
+    diet_preference: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> list[PlaceCandidate]:
     """
@@ -430,6 +462,7 @@ def rank_places(
         user_lat=user_lat,
         user_lng=user_lng,
         max_radius_m=max_radius_m,
+        preference=diet_preference,
         now=now,
     )
     scored = compute_soft_scores(

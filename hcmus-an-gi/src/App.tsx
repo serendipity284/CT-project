@@ -154,13 +154,25 @@ const ALLERGEN_SYNONYMS: Record<string, string[]> = {
   "ca": ["ca", "cha ca", "ca vien", "mam ca", "nuoc mam"],
   "trung": ["trung", "trung op la", "trung chien", "trung kho", "trung cut", "trung muoi", "trung bac thao", "op la"],
   "dau phong": ["dau phong", "lac", "bo dau phong", "muoi lac"],
-  "sua": ["sua", "sua dac", "sua tuoi", "pho mai", "cheese", "bo", "kem", "whey"],
+  "sua": ["sua", "sua dac", "sua tuoi", "pho mai", "cheese", "bo sua", "bo thuc vat", "kem", "whey"],
   "hanh": ["hanh", "hanh la", "hanh tay", "hanh phi", "hanh tim"],
   "toi": ["toi", "toi phi", "toi bam"],
   "rau mui": ["rau mui", "ngo", "ngo ri", "ngo gai"],
   "nam": ["nam", "nam huong", "nam rom", "nam kim cham", "nam bao ngu", "nam dong co"],
   "dau nanh": ["dau nanh", "dau hu", "tau hu", "tuong", "nuoc tuong", "xi dau", "dau phu", "chao"],
 };
+const VEGETARIAN_EXCLUDED = ["thit heo", "thit bo", "thit ga", "hai san", "trung", "mam"];
+
+function isVegetarianLabel(text: string): boolean {
+  return /(?:^|\s|[,;/()-])chay(?:$|\s|[,;/()-])/.test(normalizeText(text));
+}
+
+function getEffectiveAllergies(allergies: string[], preference?: string): string[] {
+  if (preference === "chay") {
+    return Array.from(new Set([...allergies, ...VEGETARIAN_EXCLUDED]));
+  }
+  return allergies;
+}
 
 /** Mở rộng danh sách dị ứng thô thành toàn bộ từ khóa đồng nghĩa / chế phẩm */
 function expandAllergies(allergies: string[]): string[] {
@@ -205,62 +217,57 @@ function extractChatAllergies(text: string): string[] {
 /** 2. Kiểm tra một MÓN cụ thể có chứa thành phần dị ứng hay không */
 function isDishAllergic(
   dish: { name?: string; ingredients?: string[] },
-  allergies: string[]
+  allergies: string[],
+  preference?: string,
+  placeIsVeg = false
 ): boolean {
-  const expandedAllergies = expandAllergies(allergies);
+  const dishIsVeg = placeIsVeg || isVegetarianLabel(dish.name ?? "");
+  // Nếu ăn chay & món có nhãn "chay" -> chỉ lọc dị ứng cá nhân, bỏ qua rule chặn từ khóa thịt/cá
+  const targetAllergies =
+    preference === "chay" && dishIsVeg
+      ? allergies
+      : getEffectiveAllergies(allergies, preference);
+
+  const expandedAllergies = expandAllergies(targetAllergies);
   if (expandedAllergies.length === 0) return false;
   const hay = normalizeText([dish.name ?? "", ...(dish.ingredients ?? [])].join(" "));
   return expandedAllergies.some((a) => containsKeyword(hay, a));
 }
 
-/** 3. Lọc phân tầng Quán -> Món: trả về true nếu QUÁN cần bị ẩn hoàn toàn */
-function shouldExcludePlace(place: Place, allergies: string[]): boolean {
-  const expandedAllergies = expandAllergies(allergies);
-  if (expandedAllergies.length === 0) return false;
+function shouldExcludePlace(place: Place, allergies: string[], preference?: string): boolean {
+  const placeIsVeg = isVegetarianLabel(`${place.name} ${place.cuisine}`);
 
-  // 1. Tên quán hoặc loại món chính trùng từ khóa dị ứng -> Ẩn cả quán
-  const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
-  if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+  // Case "Ăn mặn": không lọc thành phần mặn, nhưng ẩn các quán thuần chay
+  if (preference === "man") {
+    return placeIsVeg;
+  }
 
-  // 2. Quán có danh sách món chi tiết (kèm ingredients):
-  // Nếu tất cả món đều dính dị ứng (còn 0 món an toàn) -> Ẩn luôn cả quán
+  const tier1Allergies =
+    preference === "chay" && placeIsVeg
+      ? allergies
+      : getEffectiveAllergies(allergies, preference);
+  const expandedAllergies = expandAllergies(tier1Allergies);
+
+  if (expandedAllergies.length > 0) {
+    const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
+    if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+  }
+
   const dishes = (place as Place & { dishes?: ApiDish[] }).dishes ?? [];
   if (dishes.length > 0) {
-    const safeDishes = dishes.filter((d) => !isDishAllergic(d, allergies));
+    const safeDishes = dishes.filter((d) => !isDishAllergic(d, allergies, preference, placeIsVeg));
     return safeDishes.length === 0;
   }
 
-  // 3. Fallback khi quán chưa có bảng dishes nhưng có dish_names
   const dishNames = place.dish_names ?? [];
   if (dishNames.length > 0) {
-    const safeNames = dishNames.filter(
-      (name) => !expandedAllergies.some((a) => containsKeyword(normalizeText(name), a))
-    );
+    const safeNames = dishNames.filter((name) => !isDishAllergic({ name }, allergies, preference, placeIsVeg));
     return safeNames.length === 0;
   }
 
   return false;
 }
 
-function hasAllergen(place: Place, allergies: string[]): boolean {
-  if (!allergies || allergies.length === 0) return false;
-  const normAllergies = allergies.map(normalizeText).filter(Boolean);
-  if (normAllergies.length === 0) return false;
-
-  // Gom toàn bộ text liên quan của quán: tên quán, loại món, tên các món trong menu
-  const placeHay = normalizeText(
-    [place.name, place.cuisine, ...(place.dish_names ?? [])].join(" ")
-  );
-
-  // Kiểm tra thêm danh sách nguyên liệu chi tiết của từng món (nếu có)
-  const dishes = (place as Place & { dishes?: { name?: string; ingredients?: string[] }[] }).dishes ?? [];
-  const ingHay = normalizeText(
-    dishes.flatMap((d) => [d.name ?? "", ...(d.ingredients ?? [])]).join(" ")
-  );
-
-  const fullHay = `${placeHay} ${ingHay}`;
-  return normAllergies.some((a) => fullHay.includes(a));
-}
 
 export default function App() {
   const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
@@ -542,7 +549,7 @@ const detailedPlaces = await Promise.all(
     const list = places
       .filter((p) => !serverOrder || serverOrder.has(p.id))
       .filter((p) => allCampuses || p.campus === campus)
-      .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies))
+      .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies, intent.preference))
       .map((p) => ({
         ...p,
         price_min: serverOrder?.get(p.id)?.row.price_min ?? p.price_min,
@@ -556,9 +563,12 @@ const detailedPlaces = await Promise.all(
         if (radius !== null && p.meters > radius) return false;
 
         const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
+        
         if (dishes.length > 0 && (food || budgetMin !== null || budget !== null)) {
+          const placeIsVeg = isVegetarianLabel(`${p.name} ${p.cuisine}`);
+          const activePref = browsingDirectory ? undefined : intent.preference;
           const matching = dishes.filter((d) => {
-            if (isDishAllergic(d, allAllergies)) return false;
+            if (isDishAllergic(d, allAllergies, activePref, placeIsVeg)) return false;
             if (food && !normalizeText(d.name).includes(food)) return false;
             if (budgetMin !== null || budget !== null) {
               if (d.price == null || d.price <= 0) return false;
@@ -582,11 +592,12 @@ const detailedPlaces = await Promise.all(
           return tokens.every((t) => hay.includes(t));
         }
         if (intent.openAt != null && !openAt(p.hours, intent.openAt)) return false;
-        if (usesDishPrice || preference || menuTerms.length) {
+        const hasDishAttrPref = Boolean(preference && preference !== "chay" && preference !== "man");
+        if (usesDishPrice || hasDishAttrPref || menuTerms.length) {
           const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
           const row = serverOrder?.get(p.id)?.row;
           const eligible = row ? new Set(row.matched_dishes.map(d => d.dish_id)) : null;
-          const matches = dishes.filter(d => (!eligible || eligible.has(d.id)) && matchesDish(d, dishTerms, preference, budgetMin, budget) && !isDishAllergic(d, allAllergies));
+          const matches = dishes.filter(d => (!eligible || eligible.has(d.id)) && matchesDish(d, dishTerms, preference, budgetMin, budget) && !isDishAllergic(d, allAllergies, intent.preference, isVegetarianLabel(`${p.name} ${p.cuisine}`)));
           if (!matches.length) return false;
           const prices = matches.map(d => d.price).filter((v): v is number => v != null && v > 0);
           if (usesDishPrice && !prices.length) return false;
@@ -793,7 +804,9 @@ const detailedPlaces = await Promise.all(
     const mergedAllergies = Array.from(
       new Set([...(activePref.allergies ?? []), ...chatAllergies])
     );
-    const safeRanked = ranked.filter((p) => !shouldExcludePlace(p, mergedAllergies));
+    const safeRanked = ranked.filter((p) =>
+      !shouldExcludePlace(p, mergedAllergies, intent.preference)
+    );
     const picks = suggestRandomPlaces(
       safeRanked,
       ratings,
@@ -941,6 +954,7 @@ const detailedPlaces = await Promise.all(
           emotion: isNewSearch ? null : emotionCtx,
           emotion_turn: isNewSearch ? undefined : emotionTurn,
           turn_count: prevTurnCount,
+          allergies: isNewSearch ? mentionedAllergies : Array.from(new Set([...allAllergies, ...mentionedAllergies]))
         });
 
         if (requestId !== chatRequestId.current) return;
@@ -956,7 +970,7 @@ const detailedPlaces = await Promise.all(
           foodName: result.food_name,
           placeName: result.place_name,
         };
-
+        setChatAllergies(result.allergies ?? []);
         setIntent(nextIntent);
         setChatFilter({ food: result.food_name ?? "", place: result.place_name ?? "", suggestedFoods: result.suggested_foods ?? [] });
         // Persist emotion context for next turn
@@ -987,6 +1001,7 @@ const detailedPlaces = await Promise.all(
               radius_m: result.radius_unlimited ? null : (nextIntent.radiusM ?? null),
               required_dish: nextIntent.foodName ?? null,
               place_name: nextIntent.placeName ?? null,
+              preference: nextIntent.preference ?? null,
               allergies: mergedAllergies,
               all_candidates: Boolean(result.suggested_foods?.length || nextIntent.preference || nextIntent.sortOrder || nextIntent.openAt != null || nextIntent.distanceMode === "walking"),
             });
@@ -1475,13 +1490,15 @@ const detailedPlaces = await Promise.all(
     );
   }
 
-  const safeActiveInfo: ApiPlaceInfo = useMemo(
-    () => ({
-      ...activeInfo,
-      dishes: activeInfo.dishes.filter((d) => !isDishAllergic(d, allAllergies)),
-    }),
-    [activeInfo, allAllergies]
-  );
+ const safeActiveInfo: ApiPlaceInfo = useMemo(() => {
+  const placeIsVeg = active ? isVegetarianLabel(`${active.name} ${active.cuisine}`) : false;
+  return {
+    ...activeInfo,
+    dishes: activeInfo.dishes.filter((d) =>
+      !isDishAllergic(d, allAllergies, browsingDirectory ? undefined : intent.preference, placeIsVeg)
+    ),
+  };
+}, [activeInfo, allAllergies, browsingDirectory, intent.preference, active]);
 
   if (page === "login") {
 

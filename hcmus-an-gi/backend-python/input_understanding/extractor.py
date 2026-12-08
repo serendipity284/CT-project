@@ -30,10 +30,10 @@ def extract_intent(message: str, previous: dict):
             "Không tìm thấy GEMINI_API_KEY trong file .env"
         )
 
-    configured_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    configured_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
     # Danh sách model thử nghiệm theo thứ tự ưu tiên
     candidate_models = [configured_model]
-    for m in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-latest"):
+    for m in ("gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
         if m not in candidate_models:
             candidate_models.append(m)
 
@@ -59,12 +59,13 @@ Phân tích tin nhắn tiếng Việt (kể cả tiếng lóng, viết tắt) v�
 - "Tìm bánh mì que ở quán Cô Ba dưới 30k" -> food_name = "bánh mì que", place_name = "Cô Ba".
 - Nếu chỉ gửi "bánh mì que", food_name = "bánh mì que". Nếu không nhắc tên ở lượt này, trường tương ứng là null.
 
-**preference**: Nhận diện sở thích ăn uống nếu có:
+**preference**: Nhận diện sở thích ăn uống hoặc chế độ ăn nếu có:
    - "cay": cay, nhiều cay, ăn cay
    - "khong_cay": không cay, ít cay, bớt cay
-   - "chay": thuần chay, ăn chay
+   - "chay": thuần chay, ăn chay, đồ chay, quán chay
+   - "man": ăn mặn, đồ mặn, món mặn, không ăn chay
    - "thanh_dam": thanh đạm, ít dầu mỡ, nhẹ nhàng
-
+- LƯU Ý QUAN TRỌNG: Các từ chỉ chế độ ăn như "ăn mặn", "món mặn", "đồ mặn", "ăn chay", "món chay", "đồ chay" chỉ điền vào `preference` ("man" hoặc "chay"), TUYỆT ĐỐI để `food_name = null`.
 ## TRÍCH XUẤT CƠ SỞ (campus)
 - "q5": Cơ sở Quận 5 / Nguyễn Văn Cừ / NVC
 - "lang": Làng Đại học / Linh Trung / Thủ Đức
@@ -171,6 +172,18 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
                     source_words = remove_accents(candidate).casefold().split()
                     if model_words and source_words[:len(model_words)] == model_words:
                         extracted.food_name = candidate
+                if extracted.food_name:
+                 fn_norm = remove_accents(extracted.food_name).strip().lower()
+                 if fn_norm in {"man", "an man", "mon man", "do man", "thuc an man", "mon an man"}:
+                     extracted.food_name = None
+                     if not extracted.preference:
+                         extracted.preference = "man"
+                 elif fn_norm in {"chay", "an chay", "mon chay", "do chay", "thuc an chay", "mon an chay"}:
+                     extracted.food_name = None
+                     if not extracted.preference:
+                         extracted.preference = "chay"
+                 elif fn_norm in {"mon an", "do an", "thuc an"}:
+                     extracted.food_name = None
                 return extracted
         except Exception as e:
             last_err = e

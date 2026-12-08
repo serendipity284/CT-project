@@ -179,7 +179,30 @@ def start_ingredient_scan():
     app.state.ingredient_scan_worker = worker
     worker.start()
 
-
+@app.on_event("startup")
+def ensure_place_menu_columns():
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='places'",
+            (MYSQL["database"],),
+        )
+        have = {r[0].lower() for r in cur.fetchall()}
+        if not have:
+            return
+        if "phone" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN phone VARCHAR(60) NULL")
+        if "menu_notes" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN menu_notes TEXT NULL")
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
 @app.on_event("shutdown")
 def stop_ingredient_scan():
     app.state.ingredient_scan_stop.set()
@@ -213,15 +236,6 @@ def _delete_avatar_file(url: Optional[str]):
             pass
 
 
-def current_user(authorization: Optional[str] = Header(None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Can dang nhap")
-    token = authorization[7:].strip()
-    try:
-        data = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        return {"id": data["sub"], "email": data.get("email", "")}
-    except JWTError:
-        raise HTTPException(401, "Token khong hop le")
 
 @app.get("/users/me")
 def get_me(user: dict = Depends(current_user)):
@@ -739,18 +753,31 @@ def list_places(
 
         food_target = food or cuisine
         if food_target:
-            search_terms = extract_search_keywords(food_target, slugify_food(food_target))
-            if not search_terms:
-                search_terms = [food_target]
-            or_clauses = " OR ".join(["LOWER(cuisine) LIKE %s OR LOWER(name) LIKE %s"] * len(search_terms))
-            sql += f" AND ({or_clauses})"
-            for term in search_terms:
+            exact_phrases, fallback_tokens = extract_search_keywords(food_target)
+            if not exact_phrases:
+                exact_phrases = [food_target.strip().lower()]
+
+            # Ưu tiên 1: Khớp chính xác cụm từ đầy đủ (VD: "bún bò")
+            or_clauses = " OR ".join(["LOWER(cuisine) LIKE %s OR LOWER(name) LIKE %s"] * len(exact_phrases))
+            exact_params = list(params)
+            for term in exact_phrases:
                 p = f"%{term.lower()}%"
-                params.extend([p, p])
+                exact_params.extend([p, p])
+            cur.execute(sql + f" AND ({or_clauses})", tuple(exact_params))
+            rows = cur.fetchall()
 
-        cur.execute(sql, tuple(params))
-        rows = cur.fetchall()
-
+            # Ưu tiên 2: Nếu cụm đầy đủ ra 0 quán thì mới nới sang từng từ đơn (VD: "bún", "bò")
+            if not rows and fallback_tokens:
+                fb_clauses = " OR ".join(["LOWER(cuisine) LIKE %s OR LOWER(name) LIKE %s"] * len(fallback_tokens))
+                fb_params = list(params)
+                for tk in fallback_tokens:
+                    p = f"%{tk.lower()}%"
+                    fb_params.extend([p, p])
+                cur.execute(sql + f" AND ({fb_clauses})", tuple(fb_params))
+                rows = cur.fetchall()
+        else:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
         dish_names: dict[int, list[str]] = {}
         if rows:
             fmt = ",".join(["%s"] * len(rows))
@@ -938,10 +965,6 @@ def toggle_save(place_id: int, user: dict = Depends(current_user)):
             (user["id"], place_id),
         )
         if cur.fetchone():
-            cur.execute(
-                "DELETE FROM saves WHERE user_id = %s AND place_id = %s",
-                (user["id"], place_id),
-            )
             cur.execute(
                 "DELETE FROM saves WHERE user_id = %s AND place_id = %s",
                 (user["id"], place_id),
@@ -1265,7 +1288,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             intent = merge_context(previous, extracted.model_copy(update=unlimited))
 
         except Exception as exc:
-            print(f"[INPUT UNDERSTANDING ERROR] {type(exc).__name__}")
+            print(f"[INPUT UNDERSTANDING ERROR] {type(exc).__name__}: {exc}")
             names = [body.food_name, body.place_name, *body.suggested_foods]
             for catalog in _catalog_names.values():
                 names.extend(catalog)
@@ -1296,6 +1319,10 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
 
         if CAMPUS_LANG.search(normalized_message):
             intent["campus"] = "lang"
+        if re.search(r"\b(?:an\s+chay|do\s+chay|mon\s+chay|quan\s+chay|thuan\s+chay)\b", normalized_message):
+            intent["preference"] = "chay"
+        elif re.search(r"\b(?:an\s+man|do\s+man|mon\s+man|khong\s+an\s+chay)\b", normalized_message):
+            intent["preference"] = "man"
 
         # Nhận diện ngân sách – dùng normalizer (hỗ trợ 200000, 200k, v.v.)
         food_res = fallback_extract_food(message)
@@ -1317,6 +1344,22 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         if food_res.preference:
             intent["preference"] = food_res.preference
 
+        # Nếu đổi sang ăn chay/mặn mà không nêu món mới -> xóa food_name cũ hoặc từ bẩn
+        if intent.get("food_name"):
+            fn_clean = normalize_text(intent["food_name"]).strip()
+            if fn_clean in {"man", "an man", "mon man", "do man", "thuc an man", "mon an man"}:
+                intent["food_name"] = None
+                intent.setdefault("preference", "man")
+            elif fn_clean in {"chay", "an chay", "mon chay", "do chay", "thuc an chay", "mon an chay"}:
+                intent["food_name"] = None
+                intent.setdefault("preference", "chay")
+            elif fn_clean in {"mon an", "do an", "thuc an"}:
+                intent["food_name"] = None
+        if not food_res.food_name and intent.get("preference") in ("chay", "man") and re.search(
+            r"\b(?:an\s+chay|do\s+chay|mon\s+chay|an\s+man|do\s+man|mon\s+man)\b", normalized_message
+        ):
+            intent["food_name"] = None
+        
         # Fallback nhận diện cảm xúc (khi Gemini offline)
         low_msg = re.sub(r"\b(?:không|khong|ko|chẳng|chưa)\s+(?:còn\s+)?(?:buồn|buon|vui|mệt|met|stress|chán|chan)\b", "", message.lower())
         emo_cat = None
@@ -1366,6 +1409,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     unverifiable = find_unverifiable_allergens(raw_allergies)
     if unverifiable:
         bad_list = ", ".join(unverifiable)
+        safe_remaining = [a for a in raw_allergies if a not in unverifiable]
         return {
             "ready": False,
             "blocked_by_guardrail": True,
@@ -1380,7 +1424,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             "food_name": intent.get("food_name"),
             "place_name": intent.get("place_name"),
             "preference": intent.get("preference"),
-            "allergies": raw_allergies,
+            "allergies": safe_remaining,
             "reply": (
                 f"Vì lý do an toàn sức khỏe, HEANA không thể lọc chính xác các chất vi lượng/phụ gia như "
                 f"**{bad_list}** do thực đơn quán ăn bình dân không công bố thành phần hóa học chi tiết. "
@@ -1452,8 +1496,14 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             campus_label = "Quận 5" if intent["campus"] == "q5" else "Làng Đại học"
             details.append(f"khu vực {campus_label}")
         if intent.get("preference"):
-            preference_label = {"khong_cay": "không cay", "it_cay": "ít cay", "thanh_dam": "thanh đạm"}.get(intent["preference"], intent["preference"])
-            details.append(f"sở thích {preference_label}")
+            preference_label = {
+                "khong_cay": "không cay",
+                "it_cay": "ít cay",
+                "thanh_dam": "thanh đạm",
+                "chay": "ăn chay (loại bỏ thịt, cá, hải sản)",
+                "man": "ăn mặn",
+            }.get(intent["preference"], intent["preference"])
+            details.append(f"chế độ {preference_label}")
         if open_at is not None:
             details.append(f"mở cửa lúc {open_at // 60:02d}:{open_at % 60:02d}")
         if sort_order:
@@ -1475,13 +1525,13 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             details.append("không giới hạn bán kính")
         else:
             details.append(f"{radius_label} {intent['radius_m']} m")
+        if normalized_allergies:
+                    details.append(f"tránh dị ứng {', '.join(normalized_allergies)}")
         reply = "Mình đã ghi nhận " + ", ".join(details) + "."
         ready = True
         if "group_bounds" in modifiers:
             reply += " Ngân sách tính theo mỗi người."
-        if normalized_allergies:
-            details.append(f"tránh dị ứng {', '.join(normalized_allergies)}")
-
+       
     return {
         "ready": ready,
         "distance_mode": distance_mode,
@@ -1725,16 +1775,17 @@ def contribute_with_menu(
             if note:
                 address = f"{address} | {note}"
             address = address[:255]
-            nm = body.menu_data
+            mm = body.menu_meta
             phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
             menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
 
             cur.execute(
                 """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text, phone, menu_notes)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (name, body.campus, lat, lng, price_min, price_max,
-                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None),
+                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None,
+                 phone, menu_notes),
             )
             place_id = cur.lastrowid
 
@@ -1755,7 +1806,7 @@ def contribute_with_menu(
                 )
                 if not ingredients:
                     missing_ingredient_ids.append(cur.lastrowid)
-            mm = body.menu_meta
+            
             if mm and mm.hours:
                 cur.execute("UPDATE places SET hours_text = %s WHERE id = %s", (mm.hours.strip()[:80], place_id))
             conn.commit()

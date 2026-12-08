@@ -98,6 +98,7 @@ class SearchRequest(BaseModel):
     radius_m: Optional[int] = None
     required_dish: Optional[str] = None
     place_name: Optional[str] = None
+    preference: Optional[str] = None
     user_lat: float
     user_lng: float
     allergies: list[str] = Field(default_factory=list)

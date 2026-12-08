@@ -372,6 +372,7 @@ export async function searchHeanaPlaces(params: {
   radius_m?: number | null;
   required_dish?: string | null;
   place_name?: string | null;
+  preference?: string | null;
   allergies?: string[];
 }) {
   return req<{
