@@ -1,4 +1,4 @@
-import { continuesSearch, matchesDish, openAt } from "./lib/chat-search";
+import { matchesDish, openAt } from "./lib/chat-search";
 import { useCallback, useEffect, useMemo,useRef, useState } from "react";
 import { Bookmark, RefreshCw, Send } from "lucide-react";
 import {
@@ -359,8 +359,6 @@ export default function App() {
   // const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
-    // true = lần tìm trước đã ra danh sách -> tin nhắn kế tiếp là một lần tìm mới
-  const searchDone = useRef(false);
   // tăng mỗi lần reset để buộc tính lại đường, kể cả khi quán đang chọn không đổi
   const [searchSeq, setSearchSeq] = useState(0);
 
@@ -806,7 +804,6 @@ const detailedPlaces = await Promise.all(
             }]);
             return;
         }
-        searchDone.current = true;
         const ids = picks.map((s) => s.place.id);
         setSuggestedIds((prev) => [...new Set([...(opts?.reset ? [] : prev), ...ids])]);
         setActiveId(ids[0]);
@@ -823,7 +820,6 @@ const detailedPlaces = await Promise.all(
   /** Nút 🎲 chính: làm khảo sát trước, xong mới random dựa trên khảo sát mới. */
    /** Xoá lịch sử chat + chỉ đường của lần tìm trước. */
   function clearChatAndRoute() {
-    searchDone.current = false;
     setTurns((t) => t.slice(0, 1)); // giữ lời chào
     setSuggestedIds([]);
     setActiveId(null);
@@ -901,16 +897,7 @@ const detailedPlaces = await Promise.all(
       return;
     }
 
-    // Lần tìm trước đã xong -> bắt đầu sạch. Dị ứng đã nói trong chat được GIỮ lại.
-    const isNewSearch = searchDone.current && !continuesSearch(clean);
-    if (isNewSearch) {
-      clearChatAndRoute();
-      clearSearchContext();
-    }
-    // setState chưa có hiệu lực trong lượt này nên phải dùng biến cục bộ
     const requestId = ++chatRequestId.current;
-    const prevIntent: Intent = isNewSearch ? {} : intent;
-    const prevTurnCount = isNewSearch ? 0 : turnCount;
 
     setTurns((t) => [...t, { role: "user", text: clean }]);
     setDraft("");
@@ -918,25 +905,25 @@ const detailedPlaces = await Promise.all(
     try {
       if (useApi) {
         const result = await postChat(clean, {
-          budget_min: prevIntent.budgetMin,
-          budget_unlimited: prevIntent.budget === null && prevIntent.budgetMin == null,
-          radius_unlimited: prevIntent.radiusM === null,
-          budget_is_default: prevIntent.budgetIsDefault,
-          radius_is_default: prevIntent.radiusIsDefault,
-          distance_mode: prevIntent.distanceMode,
-          sort_order: prevIntent.sortOrder,
-          open_at: prevIntent.openAt,
-          preference: prevIntent.preference,
-          food_name: prevIntent.foodName,
-          place_name: prevIntent.placeName,
-          campus: prevIntent.campus,
-          budget: prevIntent.budget,
-          radius_m: prevIntent.radiusM,
-          suggested_foods: isNewSearch ? [] : chatFilter.suggestedFoods,
-          pending_action: isNewSearch ? null : pendingAction,
-          emotion: isNewSearch ? null : emotionCtx,
-          emotion_turn: isNewSearch ? undefined : emotionTurn,
-          turn_count: prevTurnCount,
+          budget_min: intent.budgetMin,
+          budget_unlimited: intent.budget === null && intent.budgetMin == null,
+          radius_unlimited: intent.radiusM === null,
+          budget_is_default: intent.budgetIsDefault,
+          radius_is_default: intent.radiusIsDefault,
+          distance_mode: intent.distanceMode,
+          sort_order: intent.sortOrder,
+          open_at: intent.openAt,
+          preference: intent.preference,
+          food_name: intent.foodName,
+          place_name: intent.placeName,
+          campus: intent.campus,
+          budget: intent.budget,
+          radius_m: intent.radiusM,
+          suggested_foods: chatFilter.suggestedFoods,
+          pending_action: pendingAction,
+          emotion: emotionCtx,
+          emotion_turn: emotionTurn,
+          turn_count: turnCount,
         });
 
         if (requestId !== chatRequestId.current) return;
@@ -959,12 +946,11 @@ const detailedPlaces = await Promise.all(
         setPendingAction(result.pending_action ?? null);
         setEmotionCtx(result.emotion ?? null);
         setEmotionTurn(result.emotion_turn);
-        setTurnCount(result.turn_count ?? prevTurnCount + 1);
+        setTurnCount(result.turn_count ?? turnCount + 1);
 
         setTurns((t) => [...t, { role: "bot", text: result.reply }]);
 
         if (result.ready) {
-          searchDone.current = true;
           applyIntent(nextIntent);
 
           const activeCampus = nextIntent.campus ?? campus;
@@ -1003,7 +989,7 @@ const detailedPlaces = await Promise.all(
         }
       } else {
         // Chế độ offline vẫn sử dụng Regex cũ.
-        const result = replyFor(clean, prevIntent);
+        const result = replyFor(clean, intent);
 
         setIntent(result.intent);
         setChatFilter({
@@ -1015,7 +1001,6 @@ const detailedPlaces = await Promise.all(
         setTurns((t) => [...t, { role: "bot", text: result.say }]);
 
         if (result.ready) {
-          searchDone.current = true;
           applyIntent(result.intent);
           setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
           setActiveId(null);
