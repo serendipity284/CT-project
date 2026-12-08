@@ -957,26 +957,26 @@ const detailedPlaces = await Promise.all(
     try {
       if (useApi) {
         const result = await postChat(clean, {
-          budget_min: prevIntent.budgetMin,
-          budget_unlimited: prevIntent.budget === null && prevIntent.budgetMin == null,
-          radius_unlimited: prevIntent.radiusM === null,
-          budget_is_default: prevIntent.budgetIsDefault,
-          radius_is_default: prevIntent.radiusIsDefault,
-          distance_mode: prevIntent.distanceMode,
-          sort_order: prevIntent.sortOrder,
-          open_at: prevIntent.openAt,
-          preference: prevIntent.preference,
-          food_name: prevIntent.foodName,
-          place_name: prevIntent.placeName,
-          campus: prevIntent.campus,
-          budget: prevIntent.budget,
-          radius_m: prevIntent.radiusM,
-          suggested_foods: isNewSearch ? [] : chatFilter.suggestedFoods,
-          pending_action: isNewSearch ? null : pendingAction,
-          emotion: isNewSearch ? null : emotionCtx,
-          emotion_turn: isNewSearch ? undefined : emotionTurn,
-          turn_count: prevTurnCount,
-          allergies: isNewSearch ? mentionedAllergies : Array.from(new Set([...allAllergies, ...mentionedAllergies]))
+          budget_min: intent.budgetMin,
+          budget_unlimited: intent.budget === null && intent.budgetMin == null,
+          radius_unlimited: intent.radiusM === null,
+          budget_is_default: intent.budgetIsDefault,
+          radius_is_default: intent.radiusIsDefault,
+          distance_mode: intent.distanceMode,
+          sort_order: intent.sortOrder,
+          open_at: intent.openAt,
+          preference: intent.preference,
+          food_name: intent.foodName,
+          place_name: intent.placeName,
+          campus: intent.campus,
+          budget: intent.budget,
+          radius_m: intent.radiusM,
+          suggested_foods: chatFilter.suggestedFoods,
+          pending_action: pendingAction,
+          emotion: emotionCtx,
+          emotion_turn: emotionTurn,
+          turn_count: turnCount,
+          allergies: Array.from(new Set([...allAllergies, ...mentionedAllergies]))
         });
 
         if (requestId !== chatRequestId.current) return;
