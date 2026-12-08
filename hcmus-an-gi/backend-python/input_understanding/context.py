@@ -66,10 +66,25 @@ def merge_context(previous: dict, extracted) -> dict:
     if data.get("cuisine") is not None:
         result["cuisine"] = data["cuisine"]
 
-    # --- Food Understanding: food_name, place_name, preference ---
-    for food_key in ("food_name", "place_name", "preference"):
+    # --- Food Understanding: food_name, place_name, preference#  ---
+    if data.get("preference") is not None:
+        result["preference"] = data["preference"]
+        # Nếu user đổi chế độ ăn (chay/mặn) mà lượt này không nêu món cụ thể, xóa món cũ tránh xung đột
+        if data.get("food_name") is None and data["preference"] in ("chay", "man"):
+            result["food_name"] = None
+
+    for food_key in ("food_name", "place_name"):
         if data.get(food_key) is not None:
             result[food_key] = data[food_key]
+    # Dọn dữ liệu bẩn từ session cũ nếu food_name đang là "món mặn" / "món chay"
+    if result.get("food_name"):
+        old_fn = result["food_name"].strip().lower()
+        if old_fn in {"mặn", "ăn mặn", "món mặn", "đồ mặn", "man", "an man", "mon man", "do man"}:
+            result["food_name"] = None
+            result.setdefault("preference", "man")
+        elif old_fn in {"chay", "ăn chay", "món chay", "đồ chay", "an chay", "mon chay", "do chay"}:
+            result["food_name"] = None
+            result.setdefault("preference", "chay")
     # --- Dị ứng / Kiêng kỵ (cộng dồn qua các lượt chat) ---
     merged_allergies = list(result.get("allergies") or [])
     for a in data.get("allergies") or []:

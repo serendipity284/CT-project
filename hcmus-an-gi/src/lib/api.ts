@@ -110,6 +110,17 @@ export function getApiUser(): ApiUser | null {
   }
 }
 
+/** Thời điểm (ms) token hết hạn, đọc từ `exp` trong JWT. 0 = không có / token hỏng. */
+export function apiSessionExpiresAt(): number {
+  try {
+    const part = localStorage.getItem("hcmus_api_token")!.split(".")[1];
+    const { exp } = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof exp === "number" ? exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function fetchReviews(placeId?: number) {
   const q = placeId != null ? `?place_id=${placeId}` : "";
   return req<
@@ -372,6 +383,7 @@ export async function searchHeanaPlaces(params: {
   radius_m?: number | null;
   required_dish?: string | null;
   place_name?: string | null;
+  preference?: string | null;
   allergies?: string[];
 }) {
   return req<{

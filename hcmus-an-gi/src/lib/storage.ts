@@ -32,6 +32,7 @@ const K = {
   reviews: "hcmus_reviews",
   users: "hcmus_users_db",
   contributions: "hcmus_contributions",
+  loginAt: "hcmus_login_at",
   guestPref: "hcmus_guest_pref",
 };
 
@@ -60,6 +61,14 @@ export function setCurrentUser(user: User | null) {
 
 type StoredUser = User & { password: string };
 
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Thời điểm (ms) phiên offline hết hạn. 0 = chưa đăng nhập. */
+export function sessionExpiresAt(): number {
+  const at = read<number>(K.loginAt, 0);
+  return at ? at + SESSION_MS : 0;
+}
+
 export function signUp(email: string, password: string, name: string): { ok: true; user: User } | { ok: false; error: string } {
   const users = read<StoredUser[]>(K.users, []);
   if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
@@ -76,6 +85,7 @@ export function signUp(email: string, password: string, name: string): { ok: tru
   write(K.users, users);
   const pub = { id: user.id, email: user.email, name: user.name };
   setCurrentUser(pub);
+  write(K.loginAt, Date.now());
   return { ok: true, user: pub };
 }
 
@@ -87,6 +97,7 @@ export function signIn(email: string, password: string): { ok: true; user: User 
   if (!found) return { ok: false, error: "Email hoặc mật khẩu không đúng." };
   const pub = { id: found.id, email: found.email, name: found.name };
   setCurrentUser(pub);
+  write(K.loginAt, Date.now());
   return { ok: true, user: pub };
 }
 

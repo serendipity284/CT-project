@@ -257,7 +257,7 @@ def search_places(
 ):
     """
     Full search pipeline:
-    Hard Filter (Allergy + Hours + Dish) → Soft Ranking → Top 15
+    Hard Filter (Allergy + Dietary Preference + Hours + Dish) → Soft Ranking → Top K
     """
     if user_id:
         pref = fetch_user_preference(user_id)
@@ -283,6 +283,7 @@ def search_places(
         max_price=body.budget,
         max_radius_m=float(body.radius_m) if body.radius_m is not None else None,
         top_k=len(place_rows) if body.all_candidates else 50,
+        diet_preference=body.preference,
     )
 
     return SearchResponse(

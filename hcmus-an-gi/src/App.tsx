@@ -1,6 +1,6 @@
 import { matchesDish, openAt } from "./lib/chat-search";
 import { useCallback, useEffect, useMemo,useRef, useState } from "react";
-import { Bookmark, RefreshCw, Send } from "lucide-react";
+import { Bookmark, RefreshCw, Send, Trash2 } from "lucide-react";
 import {
   BUDGET_PRESETS,
   CAMPUSES,
@@ -18,9 +18,10 @@ import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
 import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
-import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, type Collection } from "./lib/api";
+import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
 import { CollectionPicker } from "./components/CollectionPicker";
+import { AccountMenu } from "./components/AccountMenu";
 
 import {
   apiEnabled, 
@@ -30,6 +31,7 @@ import {
   fetchSaves as apiFetchSaves,
   fetchCollections as apiFetchCollections,
   getApiUser,
+  apiSessionExpiresAt,
 
   health as apiHealth,
   login as apiLogin,
@@ -73,6 +75,7 @@ import {
   addHistory,
   addReview,
   getCurrentUser,
+  sessionExpiresAt,
   getHistory,
   getReviews,
   getSaves,
@@ -103,6 +106,7 @@ import {
   signInWithEmailAndPassword,
   sendEmailVerification,
   updateProfile,
+  signOut as firebaseSignOut,
 } from "firebase/auth";
 import { loginWithFirebaseToken } from "./lib/api";
 
@@ -153,13 +157,25 @@ const ALLERGEN_SYNONYMS: Record<string, string[]> = {
   "ca": ["ca", "cha ca", "ca vien", "mam ca", "nuoc mam"],
   "trung": ["trung", "trung op la", "trung chien", "trung kho", "trung cut", "trung muoi", "trung bac thao", "op la"],
   "dau phong": ["dau phong", "lac", "bo dau phong", "muoi lac"],
-  "sua": ["sua", "sua dac", "sua tuoi", "pho mai", "cheese", "bo", "kem", "whey"],
+  "sua": ["sua", "sua dac", "sua tuoi", "pho mai", "cheese", "bo sua", "bo thuc vat", "kem", "whey"],
   "hanh": ["hanh", "hanh la", "hanh tay", "hanh phi", "hanh tim"],
   "toi": ["toi", "toi phi", "toi bam"],
   "rau mui": ["rau mui", "ngo", "ngo ri", "ngo gai"],
   "nam": ["nam", "nam huong", "nam rom", "nam kim cham", "nam bao ngu", "nam dong co"],
   "dau nanh": ["dau nanh", "dau hu", "tau hu", "tuong", "nuoc tuong", "xi dau", "dau phu", "chao"],
 };
+const VEGETARIAN_EXCLUDED = ["thit heo", "thit bo", "thit ga", "hai san", "trung", "mam"];
+
+function isVegetarianLabel(text: string): boolean {
+  return /(?:^|\s|[,;/()-])chay(?:$|\s|[,;/()-])/.test(normalizeText(text));
+}
+
+function getEffectiveAllergies(allergies: string[], preference?: string): string[] {
+  if (preference === "chay") {
+    return Array.from(new Set([...allergies, ...VEGETARIAN_EXCLUDED]));
+  }
+  return allergies;
+}
 
 /** Mở rộng danh sách dị ứng thô thành toàn bộ từ khóa đồng nghĩa / chế phẩm */
 function expandAllergies(allergies: string[]): string[] {
@@ -204,61 +220,70 @@ function extractChatAllergies(text: string): string[] {
 /** 2. Kiểm tra một MÓN cụ thể có chứa thành phần dị ứng hay không */
 function isDishAllergic(
   dish: { name?: string; ingredients?: string[] },
-  allergies: string[]
+  allergies: string[],
+  preference?: string,
+  placeIsVeg = false
 ): boolean {
-  const expandedAllergies = expandAllergies(allergies);
+  const dishIsVeg = placeIsVeg || isVegetarianLabel(dish.name ?? "");
+  // Nếu ăn chay & món có nhãn "chay" -> chỉ lọc dị ứng cá nhân, bỏ qua rule chặn từ khóa thịt/cá
+  const targetAllergies =
+    preference === "chay" && dishIsVeg
+      ? allergies
+      : getEffectiveAllergies(allergies, preference);
+
+  const expandedAllergies = expandAllergies(targetAllergies);
   if (expandedAllergies.length === 0) return false;
   const hay = normalizeText([dish.name ?? "", ...(dish.ingredients ?? [])].join(" "));
   return expandedAllergies.some((a) => containsKeyword(hay, a));
 }
 
-/** 3. Lọc phân tầng Quán -> Món: trả về true nếu QUÁN cần bị ẩn hoàn toàn */
-function shouldExcludePlace(place: Place, allergies: string[]): boolean {
-  const expandedAllergies = expandAllergies(allergies);
-  if (expandedAllergies.length === 0) return false;
+function shouldExcludePlace(place: Place, allergies: string[], preference?: string): boolean {
+  const placeIsVeg = isVegetarianLabel(`${place.name} ${place.cuisine}`);
 
-  // 1. Tên quán hoặc loại món chính trùng từ khóa dị ứng -> Ẩn cả quán
-  const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
-  if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+  // Case "Ăn mặn": không lọc thành phần mặn, nhưng ẩn các quán thuần chay
+  if (preference === "man") {
+    return placeIsVeg;
+  }
 
-  // 2. Quán có danh sách món chi tiết (kèm ingredients):
-  // Nếu tất cả món đều dính dị ứng (còn 0 món an toàn) -> Ẩn luôn cả quán
+  const tier1Allergies =
+    preference === "chay" && placeIsVeg
+      ? allergies
+      : getEffectiveAllergies(allergies, preference);
+  const expandedAllergies = expandAllergies(tier1Allergies);
+
+  if (expandedAllergies.length > 0) {
+    const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
+    if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+  }
+
   const dishes = (place as Place & { dishes?: ApiDish[] }).dishes ?? [];
   if (dishes.length > 0) {
-    const safeDishes = dishes.filter((d) => !isDishAllergic(d, allergies));
+    const safeDishes = dishes.filter((d) => !isDishAllergic(d, allergies, preference, placeIsVeg));
     return safeDishes.length === 0;
   }
 
-  // 3. Fallback khi quán chưa có bảng dishes nhưng có dish_names
   const dishNames = place.dish_names ?? [];
   if (dishNames.length > 0) {
-    const safeNames = dishNames.filter(
-      (name) => !expandedAllergies.some((a) => containsKeyword(normalizeText(name), a))
-    );
+    const safeNames = dishNames.filter((name) => !isDishAllergic({ name }, allergies, preference, placeIsVeg));
     return safeNames.length === 0;
   }
 
   return false;
 }
 
-function hasAllergen(place: Place, allergies: string[]): boolean {
-  if (!allergies || allergies.length === 0) return false;
-  const normAllergies = allergies.map(normalizeText).filter(Boolean);
-  if (normAllergies.length === 0) return false;
 
-  // Gom toàn bộ text liên quan của quán: tên quán, loại món, tên các món trong menu
-  const placeHay = normalizeText(
-    [place.name, place.cuisine, ...(place.dish_names ?? [])].join(" ")
-  );
-
-  // Kiểm tra thêm danh sách nguyên liệu chi tiết của từng món (nếu có)
-  const dishes = (place as Place & { dishes?: { name?: string; ingredients?: string[] }[] }).dishes ?? [];
-  const ingHay = normalizeText(
-    dishes.flatMap((d) => [d.name ?? "", ...(d.ingredients ?? [])]).join(" ")
-  );
-
-  const fullHay = `${placeHay} ${ingHay}`;
-  return normAllergies.some((a) => fullHay.includes(a));
+/** Đọc phiên đã lưu khi mở web; quá 7 ngày thì xóa và bắt đăng nhập lại. */
+function restoreSession(useApi: boolean): User | null {
+  const stored = useApi ? getApiUser() : getCurrentUser();
+  const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+  if (stored && Date.now() < expiresAt) return stored;
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else {
+    signOut();
+  }
+  return null;
 }
 
 export default function App() {
@@ -266,7 +291,7 @@ export default function App() {
   const useApi = apiEnabled();
   
   const [apiError, setApiError] = useState("");
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => restoreSession(useApi));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
  useEffect(() => { if (!user || !useApi) { setAvatarUrl(null); return; }
@@ -282,7 +307,10 @@ export default function App() {
     const [collections, setCollections] = useState<Collection[]>([]);
     const [pickerPlaceId, setPickerPlaceId] = useState<number | null>(null);
     const [activeCollection, setActiveCollection] = useState<number | null>(null); // lọc ở tab "Của tôi"
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+    const [history, setHistory] = useState<HistoryItem[]>([]);
+    const [deleteTarget, setDeleteTarget] = useState<Collection | null>(null);
+    const [deleting, setDeleting] = useState(false);
+    const [deleteErr, setDeleteErr] = useState("");
   const [campus, setCampus] = useState<CampusId>("q5");
   const userLoc = useUserLocation(campus);
   const [budgetMin, setBudgetMin] = useState<number | null>(null);
@@ -415,7 +443,7 @@ const detailedPlaces = await Promise.all(
     await u.reload();                       // lấy trạng thái mới nhất từ Firebase
     if (!u.emailVerified) return;
     const stored = getApiUser() as { email_verified?: boolean } | null;
-    if (stored?.email_verified) return;     // đã đồng bộ rồi, khỏi gọi lại
+    if (!stored || stored.email_verified) return; // đã đăng xuất hoặc đã đồng bộ thì thôi
     const data = await loginWithFirebaseToken(await u.getIdToken(true));
     setUser(data.user);                     // JWT mới có ev = true, DB cập nhật = 1
   }
@@ -428,6 +456,22 @@ const detailedPlaces = await Promise.all(
     window.removeEventListener("focus", run);
   };
 }, [useApi]);
+
+  // Hết 7 ngày kể từ lúc đăng nhập thì tự đăng xuất, kể cả khi tab đang mở
+  useEffect(() => {
+    if (!user) return;
+    const check = () => {
+      const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+      if (Date.now() >= expiresAt) doLogout();
+    };
+    const left = (useApi ? apiSessionExpiresAt() : sessionExpiresAt()) - Date.now();
+    const timer = window.setTimeout(check, Math.max(0, left));
+    window.addEventListener("focus", check); // máy ngủ làm timer trễ
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [user, useApi]);
 
   useEffect(() => {
     if (!user) {
@@ -536,7 +580,7 @@ const detailedPlaces = await Promise.all(
     const list = places
       .filter((p) => !serverOrder || serverOrder.has(p.id))
       .filter((p) => allCampuses || p.campus === campus)
-      .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies))
+      .filter((p) => browsingDirectory || !shouldExcludePlace(p, allAllergies, intent.preference))
       .map((p) => ({
         ...p,
         price_min: serverOrder?.get(p.id)?.row.price_min ?? p.price_min,
@@ -550,9 +594,12 @@ const detailedPlaces = await Promise.all(
         if (radius !== null && p.meters > radius) return false;
 
         const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
+        
         if (dishes.length > 0 && (food || budgetMin !== null || budget !== null)) {
+          const placeIsVeg = isVegetarianLabel(`${p.name} ${p.cuisine}`);
+          const activePref = browsingDirectory ? undefined : intent.preference;
           const matching = dishes.filter((d) => {
-            if (isDishAllergic(d, allAllergies)) return false;
+            if (isDishAllergic(d, allAllergies, activePref, placeIsVeg)) return false;
             if (food && !normalizeText(d.name).includes(food)) return false;
             if (budgetMin !== null || budget !== null) {
               if (d.price == null || d.price <= 0) return false;
@@ -576,11 +623,12 @@ const detailedPlaces = await Promise.all(
           return tokens.every((t) => hay.includes(t));
         }
         if (intent.openAt != null && !openAt(p.hours, intent.openAt)) return false;
-        if (usesDishPrice || preference || menuTerms.length) {
+        const hasDishAttrPref = Boolean(preference && preference !== "chay" && preference !== "man");
+        if (usesDishPrice || hasDishAttrPref || menuTerms.length) {
           const dishes = (p as Place & { dishes?: ApiDish[] }).dishes ?? [];
           const row = serverOrder?.get(p.id)?.row;
           const eligible = row ? new Set(row.matched_dishes.map(d => d.dish_id)) : null;
-          const matches = dishes.filter(d => (!eligible || eligible.has(d.id)) && matchesDish(d, dishTerms, preference, budgetMin, budget) && !isDishAllergic(d, allAllergies));
+          const matches = dishes.filter(d => (!eligible || eligible.has(d.id)) && matchesDish(d, dishTerms, preference, budgetMin, budget) && !isDishAllergic(d, allAllergies, intent.preference, isVegetarianLabel(`${p.name} ${p.cuisine}`)));
           if (!matches.length) return false;
           const prices = matches.map(d => d.price).filter((v): v is number => v != null && v > 0);
           if (usesDishPrice && !prices.length) return false;
@@ -759,8 +807,10 @@ const detailedPlaces = await Promise.all(
   }
 
   function doLogout() {
-  if (useApi) logoutApi();
-  else signOut();
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else signOut();
   setUser(null);
   setPref(DEFAULT_PREFERENCE);
   guestAnswers.current = null;
@@ -787,7 +837,9 @@ const detailedPlaces = await Promise.all(
     const mergedAllergies = Array.from(
       new Set([...(activePref.allergies ?? []), ...chatAllergies])
     );
-    const safeRanked = ranked.filter((p) => !shouldExcludePlace(p, mergedAllergies));
+    const safeRanked = ranked.filter((p) =>
+      !shouldExcludePlace(p, mergedAllergies, intent.preference)
+    );
     const picks = suggestRandomPlaces(
       safeRanked,
       ratings,
@@ -905,25 +957,26 @@ const detailedPlaces = await Promise.all(
     try {
       if (useApi) {
         const result = await postChat(clean, {
-          budget_min: intent.budgetMin,
-          budget_unlimited: intent.budget === null && intent.budgetMin == null,
-          radius_unlimited: intent.radiusM === null,
-          budget_is_default: intent.budgetIsDefault,
-          radius_is_default: intent.radiusIsDefault,
-          distance_mode: intent.distanceMode,
-          sort_order: intent.sortOrder,
-          open_at: intent.openAt,
-          preference: intent.preference,
-          food_name: intent.foodName,
-          place_name: intent.placeName,
-          campus: intent.campus,
-          budget: intent.budget,
-          radius_m: intent.radiusM,
-          suggested_foods: chatFilter.suggestedFoods,
-          pending_action: pendingAction,
-          emotion: emotionCtx,
-          emotion_turn: emotionTurn,
-          turn_count: turnCount,
+          budget_min: prevIntent.budgetMin,
+          budget_unlimited: prevIntent.budget === null && prevIntent.budgetMin == null,
+          radius_unlimited: prevIntent.radiusM === null,
+          budget_is_default: prevIntent.budgetIsDefault,
+          radius_is_default: prevIntent.radiusIsDefault,
+          distance_mode: prevIntent.distanceMode,
+          sort_order: prevIntent.sortOrder,
+          open_at: prevIntent.openAt,
+          preference: prevIntent.preference,
+          food_name: prevIntent.foodName,
+          place_name: prevIntent.placeName,
+          campus: prevIntent.campus,
+          budget: prevIntent.budget,
+          radius_m: prevIntent.radiusM,
+          suggested_foods: isNewSearch ? [] : chatFilter.suggestedFoods,
+          pending_action: isNewSearch ? null : pendingAction,
+          emotion: isNewSearch ? null : emotionCtx,
+          emotion_turn: isNewSearch ? undefined : emotionTurn,
+          turn_count: prevTurnCount,
+          allergies: isNewSearch ? mentionedAllergies : Array.from(new Set([...allAllergies, ...mentionedAllergies]))
         });
 
         if (requestId !== chatRequestId.current) return;
@@ -939,7 +992,7 @@ const detailedPlaces = await Promise.all(
           foodName: result.food_name,
           placeName: result.place_name,
         };
-
+        setChatAllergies(result.allergies ?? []);
         setIntent(nextIntent);
         setChatFilter({ food: result.food_name ?? "", place: result.place_name ?? "", suggestedFoods: result.suggested_foods ?? [] });
         // Persist emotion context for next turn
@@ -969,6 +1022,7 @@ const detailedPlaces = await Promise.all(
               radius_m: result.radius_unlimited ? null : (nextIntent.radiusM ?? null),
               required_dish: nextIntent.foodName ?? null,
               place_name: nextIntent.placeName ?? null,
+              preference: nextIntent.preference ?? null,
               allergies: mergedAllergies,
               all_candidates: Boolean(result.suggested_foods?.length || nextIntent.preference || nextIntent.sortOrder || nextIntent.openAt != null || nextIntent.distanceMode === "walking"),
             });
@@ -1080,6 +1134,21 @@ const detailedPlaces = await Promise.all(
         await toggleInCollectionApi(col.id, pickerPlaceId);
         setCollections(await fetchCollections());
         setPickerPlaceId(null);
+    }
+    async function removeCollection() {
+        if (!deleteTarget) return;
+        setDeleting(true);
+        setDeleteErr("");
+        try {
+            await deleteCollectionApi(deleteTarget.id);
+            setCollections((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+            if (activeCollection === deleteTarget.id) setActiveCollection(null);
+            setDeleteTarget(null);
+        } catch (e) {
+            setDeleteErr(e instanceof Error ? e.message : "Không xóa được danh sách");
+        } finally {
+            setDeleting(false);
+        }
     }
 
     async function changeName(name: string) {
@@ -1441,13 +1510,15 @@ const detailedPlaces = await Promise.all(
     );
   }
 
-  const safeActiveInfo: ApiPlaceInfo = useMemo(
-    () => ({
-      ...activeInfo,
-      dishes: activeInfo.dishes.filter((d) => !isDishAllergic(d, allAllergies)),
-    }),
-    [activeInfo, allAllergies]
-  );
+ const safeActiveInfo: ApiPlaceInfo = useMemo(() => {
+  const placeIsVeg = active ? isVegetarianLabel(`${active.name} ${active.cuisine}`) : false;
+  return {
+    ...activeInfo,
+    dishes: activeInfo.dishes.filter((d) =>
+      !isDishAllergic(d, allAllergies, browsingDirectory ? undefined : intent.preference, placeIsVeg)
+    ),
+  };
+}, [activeInfo, allAllergies, browsingDirectory, intent.preference, active]);
 
   if (page === "login") {
 
@@ -1612,24 +1683,22 @@ const detailedPlaces = await Promise.all(
             <RefreshCw size={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
             Tải quán mới
           </button>
-          {user ? (
-            <>
-              <span className="muted">{user.name}</span>
-              <button
-                className="chip"
-                type="button"
-                onClick={() => {
-                    doLogout();
-                }}
-              >
-                Đăng xuất
-              </button>
-            </>
-          ) : (
-            <button className="btn-primary" type="button" onClick={() => setPage("login")}>
-              Đăng nhập
-            </button>
-          )}
+                  {user ? (
+                      <AccountMenu
+                          name={user.name}
+                          avatarUrl={avatarUrl}
+                          size={40}
+                          showName={false}
+                          onProfile={() => setScreen("profile")}
+                          onMine={() => setTab("me")}
+                          onSurvey={() => startSurvey(false)}
+                          onLogout={doLogout}
+                      />
+                  ) : (
+                      <button className="btn-primary" type="button" onClick={() => setPage("login")}>
+                          Đăng nhập
+                      </button>
+                  )}
         </div>
       </header>
       
@@ -2173,17 +2242,27 @@ const detailedPlaces = await Promise.all(
               {user && (
                 <>
                  <h2 className="section">Quán đã lưu ({savedPlaces.length})</h2>
-                               {useApi && collections.length > 0 && (
+                                  {useApi && collections.length > 0 && (
                                       <div className="row wrap">
                                           <button type="button" className={activeCollection === null ? "chip is-on" : "chip"}
                                               onClick={() => setActiveCollection(null)}>Tất cả</button>
-                                          {collections.map((c) => (
-                                              <button key={c.id} type="button"
-                                                  className={activeCollection === c.id ? "chip is-on" : "chip"}
-                                                  onClick={() => setActiveCollection(c.id)}>
-                                                  {c.name} ({c.place_ids.length})
-                                              </button>
-                                          ))}
+                                          {collections.map((c) => {
+                                              const on = activeCollection === c.id;
+                                              return (
+                                                  <span key={c.id} className={on ? "col-chip is-on" : "col-chip"}>
+                                                      <button type="button" className="col-chip-main" onClick={() => setActiveCollection(c.id)}>
+                                                          {c.name} ({c.place_ids.length})
+                                                      </button>
+                                                      {on && (
+                                                          <button type="button" className="col-chip-del"
+                                                              aria-label={`Xóa danh sách ${c.name}`} title="Xóa danh sách"
+                                                              onClick={() => { setDeleteErr(""); setDeleteTarget(c); }}>
+                                                              <Trash2 size={14} />
+                                                          </button>
+                                                      )}
+                                                  </span>
+                                              );
+                                          })}
                                       </div>
                                   )}
                   {savedPlaces.length === 0 && (
@@ -2255,38 +2334,24 @@ const detailedPlaces = await Promise.all(
             </div>
           )}
 
-
+                  {deleteTarget && (
+                      <div className="sv-overlay" role="alertdialog" aria-modal="true"
+                          onClick={() => !deleting && setDeleteTarget(null)}>
+                          <div className="sv-card" onClick={(e) => e.stopPropagation()}>
+                              <h3>Xóa danh sách "{deleteTarget.name}"?</h3>
+                              {deleteErr && <p className="error">{deleteErr}</p>}
+                              <div className="row">
+                                  <button type="button" className="chip grow" disabled={deleting}
+                                      onClick={() => setDeleteTarget(null)}>Giữ lại</button>
+                                  <button type="button" className="btn-danger grow" disabled={deleting}
+                                      onClick={() => void removeCollection()}>
+                                      {deleting ? "Đang xóa…" : "Xóa danh sách"}
+                                  </button>
+                              </div>
+                          </div>
+                      </div>
+                  )}
         </main>
-
-        {/* CỘT PHẢI: THANH DANH MỤC CHUYỂN MỤC */}
-        <aside className="right-nav-sidebar">
-          <p className="nav-sidebar-title">Danh mục</p>
-          <div className="right-tabs">
-            {(["list", "chat", "contribute", "me"] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={tab === id ? "right-tab-btn is-on" : "right-tab-btn"}
-                onClick={() => {
-                  if (id === "chat") {
-                    setScreen("chat");
-                  } else {
-                    if (id === "list") setDirectoryHistoryFilter(false);
-                    setTab(id);
-                  }
-                }}
-              >
-                {id === "list"
-                  ? "Danh sách quán"
-                  : id === "chat"
-                    ? "Khung chat trợ lý"
-                    : id === "contribute"
-                      ? "Thêm mới quán"
-                      : "Của tôi"}
-              </button>
-            ))}
-          </div>
-        </aside>
       </div>
       </div>
   );
