@@ -53,43 +53,22 @@ def slugify_food(food_name: Optional[str]) -> Optional[str]:
     return slug or None
 
 
-def extract_search_keywords(food_name: Optional[str], search_slug: Optional[str] = None) -> list[str]:
+def extract_search_keywords(food_name: Optional[str], slug: Optional[str] = None):
     """
-    Trích xuất động các từ khóa tìm kiếm để khớp vào places.cuisine và places.name trong MySQL.
-
-    Không dùng mapping tĩnh; phân tích trực tiếp từ food_name và search_slug:
-    - Lấy cụm tên gốc (ví dụ: "cơm tấm")
-    - Lấy các danh từ chính (ví dụ: "cơm", "tấm", "phở", "bún")
+    Trả về (exact_phrases, fallback_tokens):
+    - exact_phrases: cụm từ đầy đủ (VD: ['bún bò'])
+    - fallback_tokens: các từ đơn tách ra khi không khớp cụm gốc (VD: ['bún', 'bò'])
     """
-    keywords: list[str] = []
+    if not food_name:
+        return [], []
+    cleaned = " ".join(food_name.strip().lower().split())
+    if not cleaned:
+        return [], []
 
-    if food_name:
-        fn = food_name.strip()
-        keywords.append(fn)
-
-        # Tách các từ riêng lẻ có nghĩa (bỏ các từ nối ngắn)
-        words = fn.split()
-        if len(words) > 1:
-            for w in words:
-                if len(w) >= 2 and w.lower() not in ("quán", "tiệm", "ăn", "ngon", "ở", "gần"):
-                    keywords.append(w)
-
-    if search_slug:
-        parts = search_slug.split("_")
-        for p in parts:
-            if len(p) >= 2 and p not in ("quan", "tiem", "an", "ngon", "o", "gan"):
-                keywords.append(p)
-
-    # Loại bỏ trùng lặp giữ nguyên thứ tự
-    seen = set()
-    unique_keywords = []
-    for k in keywords:
-        k_lower = k.lower()
-        if k_lower not in seen:
-            seen.add(k_lower)
-            unique_keywords.append(k)
-
-    return unique_keywords
+    exact_phrases = [cleaned]
+    tokens = [t for t in cleaned.split(" ") if len(t) >= 2 and t not in {"món", "quán", "ăn", "đồ"}]
+    fallback_tokens = tokens if len(tokens) > 1 else []
+    return exact_phrases, fallback_tokens
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +107,9 @@ _ANY_DISH = re.compile(
 def accepts_any_dish(normalized_message: str) -> bool:
     return bool(_ANY_DISH.match(normalized_message.strip()))
 
+_MAN_FOOD_TERMS = {"man", "an man", "mon man", "do man", "thuc an man", "mon an man"}
+_CHAY_FOOD_TERMS = {"chay", "an chay", "mon chay", "do chay", "thuc an chay", "mon an chay"}
+_GENERIC_FOOD_TERMS = {"mon an", "do an", "thuc an"}
 
 def fallback_extract_food(text: str) -> FoodExtractionResult:
     text = unicodedata.normalize("NFC", text.strip())
@@ -148,8 +130,10 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
         preference = "khong_cay"
     elif "cay" in lower:
         preference = "cay"
-    elif "chay" in lower:
+    elif re.search(r"\b(?:an\s+chay|do\s+chay|mon\s+chay|quan\s+chay|thuan\s+chay|chay)\b", normalized):
         preference = "chay"
+    elif re.search(r"\b(?:an\s+man|do\s+man|mon\s+man|khong\s+an\s+chay)\b", normalized):
+        preference = "man"
     elif "thanh đạm" in lower or "thanh dam" in lower:
         preference = "thanh_dam"
 
@@ -179,4 +163,17 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
         r"^(?:gì|gi|quán|quan|trong bán kính|trường|ở đâu|ngon|gần đây|chỗ ăn)\b", food_name, re.I
     ):
         food_name = None
+
+    # Chặn các từ chỉ chế độ ăn chay/mặn bị bắt nhầm thành tên món
+    if food_name:
+        fn_norm = remove_accents(food_name).strip().lower()
+        if fn_norm in _MAN_FOOD_TERMS:
+            food_name = None
+            preference = preference or "man"
+        elif fn_norm in _CHAY_FOOD_TERMS:
+            food_name = None
+            preference = preference or "chay"
+        elif fn_norm in _GENERIC_FOOD_TERMS:
+            food_name = None
+
     return FoodExtractionResult(food_name, place_name, preference)
