@@ -240,3 +240,24 @@ INSERT INTO alley_edges (from_node_id, to_node_id, distance_m, instruction) VALU
 (2, 3, 25, 'Tiếp tục đi thẳng 25m, qua quán nước mía chị Tư bên phải'),
 (3, 4, 20, 'Đi thêm 20m, quán Cơm tấm Mười nằm bên phải tay')
 ON DUPLICATE KEY UPDATE instruction=VALUES(instruction);
+
+CREATE TABLE IF NOT EXISTS curated_reviews (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  place_id    INT NOT NULL,
+  source      ENUM('google_maps','facebook','tiktok','foody','other') NOT NULL DEFAULT 'other',
+  author_name VARCHAR(120) NOT NULL DEFAULT 'Ẩn danh',
+  rating      TINYINT NULL,
+  body        VARCHAR(1000) NOT NULL,
+  source_url  VARCHAR(500) NULL,
+  reviewed_at DATE NULL,
+  created_by  VARCHAR(64) NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_cur_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+  CONSTRAINT chk_cur_rating CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+  INDEX idx_cur_place (place_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Nhập tay lúc code: chèn thẳng ở đây
+INSERT INTO curated_reviews (place_id, source, author_name, rating, body, source_url) VALUES
+(1, 'google_maps', 'Nguyễn A', 5, 'Sườn nướng thơm, cơm nhiều.', NULL),
+(1, 'facebook',   'Trần B',   4, 'Hẻm hơi khó tìm nhưng đáng đi.', NULL);

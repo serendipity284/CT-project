@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from jose import JWTError, jwt
 import bcrypt
 from pydantic import BaseModel, EmailStr, Field
+from datetime import date
 
 import io
 from fastapi.staticfiles import StaticFiles
@@ -246,7 +247,7 @@ def get_me(user: dict = Depends(current_user)):
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "Khong tim thay tai khoan")
-        return _public_user(row)
+        return {**_public_user(row), "is_admin": row["email"].lower() in ADMIN_EMAILS}
     finally:
         cur.close()
         conn.close()
@@ -824,6 +825,22 @@ def list_places(
     out.sort(key=lambda x: x["meters"])
     return out
 
+ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+def admin_user(user: dict = Depends(verified_user)) -> dict:
+    if user["email"].lower() not in ADMIN_EMAILS:
+        raise HTTPException(403, "Chi admin moi duoc thao tac")
+    return user
+
+class CuratedReviewIn(BaseModel):
+    place_id: int
+    source: Literal["google_maps", "facebook", "tiktok", "foody", "other"] = "other"
+    author_name: str = Field(default="Ẩn danh", max_length=120)
+    rating: Optional[int] = Field(default=None, ge=1, le=5)
+    body: str = Field(min_length=2, max_length=1000)
+    source_url: Optional[str] = Field(default=None, max_length=500)
+    reviewed_at: Optional[date] = None
+
 class ReviewIn(BaseModel):
     place_id: int
     rating: int = Field(ge=1, le=5)
@@ -895,6 +912,46 @@ def classify_review_moderation(text: str) -> str:
             pass
 
     return "clean"
+
+
+@app.get("/places/{place_id}/curated-reviews")
+def list_curated_reviews(place_id: int):
+    conn = get_conn(); cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT id, source, author_name, rating, body, source_url, reviewed_at "
+            "FROM curated_reviews WHERE place_id=%s ORDER BY id DESC LIMIT 50",
+            (place_id,),
+        )
+        return cur.fetchall()
+    finally:
+        cur.close(); conn.close()
+
+
+@app.post("/curated-reviews")
+def add_curated_review(body: CuratedReviewIn, user: dict = Depends(admin_user)):
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute(
+            "INSERT INTO curated_reviews (place_id, source, author_name, rating, body, source_url, reviewed_at, created_by) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (body.place_id, body.source, body.author_name.strip() or "Ẩn danh", body.rating,
+             body.body.strip(), body.source_url, body.reviewed_at, user["id"]),
+        )
+        conn.commit()
+        return {"ok": True, "id": cur.lastrowid}
+    finally:
+        cur.close(); conn.close()
+
+@app.delete("/curated-reviews/{review_id}")
+def delete_curated_review(review_id: int, user: dict = Depends(admin_user)):
+    conn = get_conn(); cur = conn.cursor()
+    try:
+        cur.execute("DELETE FROM curated_reviews WHERE id=%s", (review_id,))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close(); conn.close()
 
 
 @app.get("/reviews")
