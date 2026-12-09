@@ -13,6 +13,10 @@ import { getApiUser } from "../lib/api";
 import type { UserLocation } from "../lib/useUserLocation";
 import { walkMinutesFromMeters } from "../lib/geo";   
 import { Bookmark } from "lucide-react";
+import {
+    addCuratedReview, deleteCuratedReview, fetchCuratedReviews,
+    SOURCE_LABEL, type CuratedReview, type ReviewSource
+} from "../lib/api";
 
 export type PlaceMode = "detail" | "route";
 
@@ -38,59 +42,76 @@ type Props = {
   saved: boolean;
   canSave: boolean;          // đã đăng nhập chưa
   onToggleSave: () => void;
-  onNeedLogin: () => void;
+    onNeedLogin: () => void;
+isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
 };
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
 
-function GoogleReviews({ placeId }: { placeId: number }) {
-  const [data, setData] = useState<GData | null>(null);
-  const [status, setStatus] = useState<"loading" | "ok" | "err">("loading");
+function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolean }) {
+    const [list, setList] = useState<CuratedReview[]>([]);
+    const [source, setSource] = useState<ReviewSource>("google_maps");
+    const [author, setAuthor] = useState("");
+    const [rating, setRating] = useState("");
+    const [body, setBody] = useState("");
+    const [url, setUrl] = useState("");
+    const [err, setErr] = useState("");
 
-  useEffect(() => {
-    if (!apiEnabled()) return;
-    let cancelled = false;
-    setStatus("loading");
-    fetchGoogleReviews(placeId)
-      .then((d) => { if (!cancelled) { setData(d); setStatus("ok"); } })
-      .catch(() => { if (!cancelled) setStatus("err"); });
-    return () => { cancelled = true; };
-  }, [placeId]);
+    const load = () => fetchCuratedReviews(placeId).then(setList).catch(() => setList([]));
+    useEffect(() => { if (apiEnabled()) void load(); }, [placeId]);
 
-  if (!apiEnabled()) return null;
-  return (
-    <>
-      <h3 className="hx-page-h3">Đánh giá từ Google</h3>
-      {status === "loading" && <p className="hx-muted">Đang tải…</p>}
-      {status === "err" && <p className="hx-muted">Không tải được đánh giá Google.</p>}
-      {status === "ok" && data && !data.found && (
-        <p className="hx-muted">Không tìm thấy quán này trên Google Maps.</p>
-      )}
-      {status === "ok" && data?.found && (
+    if (!apiEnabled()) return null;
+    if (!isAdmin && list.length === 0) return null; // chưa có thì ẩn luôn với user thường
+
+    async function submit(e: React.SyntheticEvent) {
+        e.preventDefault();
+        setErr("");
+        try {
+            await addCuratedReview({
+                place_id: placeId, source, author_name: author.trim() || undefined,
+                rating: rating ? Number(rating) : null, body: body.trim(), source_url: url.trim() || undefined,
+            });
+            setBody(""); setAuthor(""); setRating(""); setUrl("");
+            await load();
+        } catch (e) { setErr(e instanceof Error ? e.message : "Lỗi"); }
+    }
+
+    return (
         <>
-          <p className="hx-page-sub">
-            <span>{data.rating?.toFixed(1)}/5 ★ · {data.count} lượt</span>
-          </p>
-          {data.reviews.map((r, i) => (
-            <p key={i} className="hx-review-line">
-              <strong>{r.author}</strong> · {r.rating}/5 · {r.when}
-              {r.text ? ` — ${r.text}` : ""}
-            </p>
-          ))}
-          {data.url && (
-            <a className="hx-muted" target="_blank" rel="noreferrer" href={data.url}>
-              Nguồn: Google Maps
-            </a>
-          )}
+            <h3 className="hx-page-h3">Đánh giá tổng hợp từ các nguồn</h3>
+            {list.map((r) => (
+                <p key={r.id} className="hx-review-line">
+                    <span className="chip" style={{ minHeight: 0, padding: "1px 8px", fontSize: 11, marginRight: 8 }}>
+                        {SOURCE_LABEL[r.source]}
+                    </span>
+                    <strong>{r.author_name}</strong>{r.rating ? ` · ${r.rating}/5` : ""} — {r.body}
+                    {r.source_url && <> <a target="_blank" rel="noreferrer" href={r.source_url}>(nguồn)</a></>}
+                    {isAdmin && (
+                        <button type="button" className="alley-link" style={{ marginLeft: 8 }}
+                            onClick={async () => { await deleteCuratedReview(r.id); await load(); }}>Xóa</button>
+                    )}
+                </p>
+            ))}
+            {isAdmin && (
+                <form className="stack" onSubmit={submit}>
+                    <select className="field" value={source} onChange={(e) => setSource(e.target.value as ReviewSource)}>
+                        {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                    <input className="field" placeholder="Tên người đánh giá" value={author} onChange={(e) => setAuthor(e.target.value)} />
+                    <input className="field" type="number" min={1} max={5} placeholder="Số sao (tùy chọn)" value={rating} onChange={(e) => setRating(e.target.value)} />
+                    <input className="field" placeholder="Link nguồn (tùy chọn)" value={url} onChange={(e) => setUrl(e.target.value)} />
+                    <input className="field" required minLength={2} placeholder="Nội dung đánh giá" value={body} onChange={(e) => setBody(e.target.value)} />
+                    {err && <p className="error">{err}</p>}
+                    <button className="btn-primary" type="submit">Thêm đánh giá</button>
+                </form>
+            )}
         </>
-      )}
-    </>
-  );
+    );
 }
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview,
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -157,7 +178,7 @@ export function PlacePage({
             {onSubmitReview && (
               <QuickReviewBox onSubmitReview={onSubmitReview} />
             )}
-            <GoogleReviews placeId={place.id} />
+                      <CuratedReviews placeId={place.id} isAdmin={isAdmin} />
           </div>
         ) : (
           <div className="hx-page-body hx-route-body">
