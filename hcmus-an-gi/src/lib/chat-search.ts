@@ -1,4 +1,5 @@
 import type { ApiDish } from "./api";
+import { dishMatches } from "./dish-match";
 
 export function openAt(hours: string, minute: number): boolean {
   if (/24\s*\/\s*(?:7|24)/.test(hours)) return true;
@@ -16,8 +17,7 @@ function words(text: string) {
 }
 
 export function matchesDish(dish: ApiDish, names: string[], preference?: string, min?: number | null, max?: number | null) {
-  const name = words(dish.name);
-  if (names.length && !names.some(term => name.includes(words(term)))) return false;
+  if (names.length && !names.some(term => dishMatches(term, dish.name))) return false;
   if ((min != null || max != null) && (dish.price == null || dish.price <= 0 ||
       (min != null && dish.price < min) || (max != null && dish.price > max))) return false;
   const description = words([dish.name, dish.note, dish.category].filter(Boolean).join(" "));

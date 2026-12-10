@@ -1,9 +1,16 @@
-"""Translate foreign-language input for the deterministic /chat fallback."""
-import asyncio
+"""Translate foreign-language input for the deterministic /chat fallback.
+
+Nhà cung cấp (chỉ dùng khi Gemini không khả dụng — Gemini tự đọc được tiếng Anh):
+1. Google Cloud Translation v2 nếu có GOOGLE_TRANSLATE_API_KEY trong .env server.
+2. MyMemory (api.mymemory.translated.net) — API công khai, miễn phí, không cần key.
+Thay cho thư viện googletrans (gọi lén endpoint không chính thức, hay hỏng và lỗi im lặng).
+"""
+import html
+import logging
+import os
 import re
 
-import httpx
-from googletrans import Translator
+import requests
 
 from .search_modifiers import fold
 
@@ -20,9 +27,49 @@ _VI = re.compile(
 _LITERAL = r'["“][^"”\n]+["”]|(?<!\w)(?:Q\.?\s*5|NVC)(?!\w)|\d+(?:[.,]\d+)*(?:\s*(?:km|m|k|vnd|đ|₫)\b)?'
 
 
-async def _translate(text):
-    async with Translator(timeout=httpx.Timeout(3.0), raise_exception=True) as client:
-        return await client.translate(text, dest="vi")
+logger = logging.getLogger(__name__)
+_TIMEOUT = 4
+
+
+def _google_translate(text: str):
+    key = os.getenv("GOOGLE_TRANSLATE_API_KEY", "").strip()
+    if not key:
+        return None
+    r = requests.post(
+        "https://translation.googleapis.com/language/translate/v2",
+        params={"key": key},
+        json={"q": text, "target": "vi", "format": "text"},
+        timeout=_TIMEOUT,
+    )
+    r.raise_for_status()
+    t = r.json()["data"]["translations"][0]
+    return t.get("detectedSourceLanguage", ""), t["translatedText"]
+
+
+def _mymemory(text: str):
+    r = requests.get(
+        "https://api.mymemory.translated.net/get",
+        params={"q": text[:500], "langpair": "en|vi"},
+        timeout=_TIMEOUT,
+    )
+    r.raise_for_status()
+    data = r.json()
+    if data.get("responseStatus") != 200 or data.get("quotaFinished"):
+        return None
+    return "en", html.unescape(data["responseData"]["translatedText"])
+
+
+def _translate(text: str):
+    """(ngôn ngữ nguồn, bản dịch) hoặc None nếu mọi nhà cung cấp đều lỗi."""
+    for provider in (_google_translate, _mymemory):
+        try:
+            got = provider(text)
+        except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
+            logger.warning("Dịch %s lỗi: %s", provider.__name__, exc)
+            continue
+        if got and got[1]:
+            return got
+    return None
 
 
 def translate_for_regex(message, names=()):
@@ -50,19 +97,14 @@ def translate_for_regex(message, names=()):
     ):
         return message
     try:
-        async def request():
-            return await asyncio.wait_for(_translate(masked), timeout=4)
-        result = asyncio.run(request())
-        if result.src == "vi" or not result.text:
+        result = _translate(masked)
+    except Exception:  # không để lỗi dịch làm hỏng nhánh dự phòng
+        return message
+    if not result or result[0] == "vi":
+        return message
+    translated = result[1]
+    for key, value in saved.items():
+        if translated.lower().count(key.lower()) != 1:
             return message
-        translated = result.text
-        for key, value in saved.items():
-            if translated.lower().count(key.lower()) != 1:
-                return message
-            translated = re.sub(key, lambda _: value, translated, flags=re.I)
-        return translated
-    except (httpx.HTTPError, TimeoutError, ValueError, IndexError, TypeError, RuntimeError):
-        return message
-    except Exception:
-        # googletrans also raises plain Exception for non-200 replies.
-        return message
+        translated = re.sub(key, lambda _: value, translated, flags=re.I)
+    return translated

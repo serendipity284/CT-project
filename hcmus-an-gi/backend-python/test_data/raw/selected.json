@@ -1,0 +1,2458 @@
+[
+{
+"osm": "node/714567078",
+"campus": "q5",
+"name": "Cà Phê Acoustic",
+"lat": 10.7811643,
+"lng": 106.6898451,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "Ngô Thời Nhiệm",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 7 m), cách đường lớn 52 m"
+],
+"pricey": false,
+"main_road": "Ngô Thời Nhiệm",
+"entry": [
+10.780842895537376,
+106.69019336541331
+],
+"d_main": 52,
+"brand": ""
+},
+{
+"osm": "node/2176976131",
+"campus": "q5",
+"name": "Central Parc Bánh Mì",
+"lat": 10.7787487,
+"lng": 106.6985432,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "Pasteur",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 11 m), cách đường lớn 42 m"
+],
+"pricey": false,
+"main_road": "Hàn Thuyên",
+"entry": [
+10.779008931520357,
+106.69826015448598
+],
+"d_main": 42,
+"brand": ""
+},
+{
+"osm": "node/2674599905",
+"campus": "q5",
+"name": "Cà Phê Lãng",
+"lat": 10.776069,
+"lng": 106.66608,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 11 m), cách đường lớn 80 m"
+],
+"pricey": false,
+"main_road": "Sư Vạn Hạnh",
+"entry": [
+10.776523078065706,
+106.66665208406515
+],
+"d_main": 80,
+"brand": ""
+},
+{
+"osm": "node/4133670092",
+"campus": "q5",
+"name": "Cà Phê Nguyễn Hoàng",
+"lat": 10.7716515,
+"lng": 106.695367,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "70/38A",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 70/38A"
+],
+"pricey": false,
+"main_road": "Lê Thánh Tôn",
+"entry": [
+10.771684446519401,
+106.69534332330518
+],
+"d_main": 4,
+"brand": ""
+},
+{
+"osm": "node/4213319189",
+"campus": "q5",
+"name": "Quán Cơm Đo Đo",
+"lat": 10.7698049,
+"lng": 106.6867841,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "10/14",
+"street": "Hẻm 2 Lương Hữu Khanh",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 10/14",
+"đường Hẻm 2 Lương Hữu Khanh",
+"sát hẻm (service, 3 m), cách đường lớn 30 m"
+],
+"pricey": false,
+"main_road": "Lương Hữu Khánh",
+"entry": [
+10.769599830164653,
+106.68661100240777
+],
+"d_main": 30,
+"brand": ""
+},
+{
+"osm": "node/4219011589",
+"campus": "q5",
+"name": "Cà Phê Sorrento",
+"lat": 10.778698,
+"lng": 106.6746396,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 4 m), cách đường lớn 62 m"
+],
+"pricey": false,
+"main_road": "Hòa Hưng",
+"entry": [
+10.779234175224566,
+106.67447150855884
+],
+"d_main": 62,
+"brand": ""
+},
+{
+"osm": "node/4298738093",
+"campus": "q5",
+"name": "Cà Phê Demon",
+"lat": 10.7435037,
+"lng": 106.6912254,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "450b/13",
+"street": "Dương Bá Trạc",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 450b/13",
+"sát hẻm (service, 2 m), cách đường lớn 43 m"
+],
+"pricey": false,
+"main_road": "Dương Bá Trạc",
+"entry": [
+10.743871760431402,
+106.69135823533912
+],
+"d_main": 43,
+"brand": ""
+},
+{
+"osm": "node/4535343791",
+"campus": "q5",
+"name": "Hủ Tiếu Sườn Né Đào",
+"lat": 10.7712573,
+"lng": 106.6932163,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "Hẻm 6 Cách Mạng Tháng Tám",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 6 Cách Mạng Tháng Tám"
+],
+"pricey": false,
+"main_road": "Ngã sáu Phù Đổng",
+"entry": [
+10.77120522238374,
+106.69320203231327
+],
+"d_main": 6,
+"brand": ""
+},
+{
+"osm": "node/4571339489",
+"campus": "q5",
+"name": "Bún Mắm Vy",
+"lat": 10.7591873,
+"lng": 106.6741732,
+"amenity": "restaurant",
+"cuisine": "regional",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 10 m), cách đường lớn 73 m"
+],
+"pricey": false,
+"main_road": "Sư Vạn Hạnh",
+"entry": [
+10.759044573591112,
+106.67352066674366
+],
+"d_main": 73,
+"brand": ""
+},
+{
+"osm": "node/4831941921",
+"campus": "q5",
+"name": "Quán Cà Phê Ban Mê",
+"lat": 10.7811188,
+"lng": 106.6705337,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 12 m), cách đường lớn 53 m"
+],
+"pricey": false,
+"main_road": "Tô Hiến Thành",
+"entry": [
+10.781497841691806,
+106.67023660290162
+],
+"d_main": 53,
+"brand": ""
+},
+{
+"osm": "node/4886670021",
+"campus": "q5",
+"name": "Cà Phê Xì Gòn Phố",
+"lat": 10.7743249,
+"lng": 106.6691061,
+"amenity": "cafe",
+"cuisine": "crepe;cake;coffee_shop",
+"hn": "796/19",
+"street": "Sư Vạn Hạnh",
+"opening_hours": "Mo-Su 08:30-22:00",
+"alley": true,
+"reasons": [
+"số nhà 796/19",
+"sát hẻm (residential, 3 m), cách đường lớn 84 m"
+],
+"pricey": false,
+"main_road": "Sư Vạn Hạnh",
+"entry": [
+10.773928199877684,
+106.66845114445421
+],
+"d_main": 84,
+"brand": ""
+},
+{
+"osm": "node/5004072822",
+"campus": "q5",
+"name": "Cà Phê The Yellow Chair Specialty",
+"lat": 10.7780582,
+"lng": 106.6908927,
+"amenity": "cafe",
+"cuisine": "ice_cream;tea;cake;friture;coffee_shop",
+"hn": "48C",
+"street": "Hẻm 46 Võ Văn Tần",
+"opening_hours": "Mo-Su 08:00-22:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 46 Võ Văn Tần",
+"sát hẻm (residential, 4 m), cách đường lớn 61 m"
+],
+"pricey": false,
+"main_road": "Võ Văn Tần",
+"entry": [
+10.777687784365542,
+106.6913056568114
+],
+"d_main": 61,
+"brand": ""
+},
+{
+"osm": "node/5049432115",
+"campus": "q5",
+"name": "Cà Phê Vee Ayy",
+"lat": 10.7598947,
+"lng": 106.690293,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "35/15",
+"street": "Hẻm 37 Trần Ðình Xu",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 35/15",
+"đường Hẻm 37 Trần Ðình Xu",
+"sát hẻm (residential, 6 m), cách đường lớn 130 m"
+],
+"pricey": false,
+"main_road": "Trần Đình Xu",
+"entry": [
+10.760905635262745,
+106.69090535464241
+],
+"d_main": 130,
+"brand": ""
+},
+{
+"osm": "node/5121406322",
+"campus": "q5",
+"name": "Cơm Tấm 419",
+"lat": 10.7582104,
+"lng": 106.6769392,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 4 m), cách đường lớn 40 m"
+],
+"pricey": false,
+"main_road": "An Dương Vương",
+"entry": [
+10.758547464517676,
+106.6768005674571
+],
+"d_main": 40,
+"brand": ""
+},
+{
+"osm": "node/5290098121",
+"campus": "q5",
+"name": "Cà Phê F.r.i.e.n.d.s",
+"lat": 10.7736665,
+"lng": 106.6977599,
+"amenity": "cafe",
+"cuisine": "cake;breakfast;grill;coffee_shop",
+"hn": "24/8",
+"street": "Hẻm Thủ Khoa Huân",
+"opening_hours": "Mo-Su 09:00-00:00",
+"alley": true,
+"reasons": [
+"số nhà 24/8",
+"đường Hẻm Thủ Khoa Huân",
+"sát hẻm (service, 18 m), cách đường lớn 40 m"
+],
+"pricey": false,
+"main_road": "Thủ Khoa Huân",
+"entry": [
+10.773474837441785,
+106.69744843955048
+],
+"d_main": 40,
+"brand": ""
+},
+{
+"osm": "node/5738254414",
+"campus": "q5",
+"name": "Bếp Bà Mập",
+"lat": 10.7547318,
+"lng": 106.6924365,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "M2-002",
+"street": "M2-002 Chung cư Số 1 Tôn Thất Thuyết, Phường 1, Quận 4",
+"opening_hours": "Mo-Sa 08:00-18:00",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 15 m), cách đường lớn 192 m"
+],
+"pricey": false,
+"main_road": "Tôn Thất Thuyết",
+"entry": [
+10.752996502470289,
+106.69245339108618
+],
+"d_main": 192,
+"brand": ""
+},
+{
+"osm": "node/6141695368",
+"campus": "q5",
+"name": "Cà Phê Thống Nhất",
+"lat": 10.7665978,
+"lng": 106.6796218,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 1 m), cách đường lớn 51 m"
+],
+"pricey": false,
+"main_road": "Lý Thái Tổ",
+"entry": [
+10.766159598341602,
+106.67948549720755
+],
+"d_main": 51,
+"brand": ""
+},
+{
+"osm": "node/6215109985",
+"campus": "q5",
+"name": "Quán Cà Phê Cheo Leo",
+"lat": 10.7669052,
+"lng": 106.6798031,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 2 m), cách đường lớn 52 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Đình Chiểu",
+"entry": [
+10.7672258,
+106.6794595
+],
+"d_main": 52,
+"brand": ""
+},
+{
+"osm": "node/6372334486",
+"campus": "q5",
+"name": "Nem Nướng Oanh Vy",
+"lat": 10.7646006,
+"lng": 106.6877956,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "4",
+"street": "Hẻm 233 Nguyễn Trãi",
+"opening_hours": "Mo-Su 10:00-22:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 233 Nguyễn Trãi",
+"sát hẻm (residential, 3 m), cách đường lớn 35 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.764707221581013,
+106.68749028452997
+],
+"d_main": 35,
+"brand": ""
+},
+{
+"osm": "node/6388617474",
+"campus": "q5",
+"name": "Cafe Chất",
+"lat": 10.7558662,
+"lng": 106.6933668,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 8 m), cách đường lớn 55 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Khoái",
+"entry": [
+10.756101440684484,
+106.69381253864951
+],
+"d_main": 55,
+"brand": ""
+},
+{
+"osm": "node/6388617786",
+"campus": "q5",
+"name": "Cà Phê Friend Zone",
+"lat": 10.7552146,
+"lng": 106.6921887,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 5 m), cách đường lớn 188 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756510322576208,
+106.69106982774375
+],
+"d_main": 188,
+"brand": ""
+},
+{
+"osm": "node/6388617835",
+"campus": "q5",
+"name": "Quán 003",
+"lat": 10.7548497,
+"lng": 106.6919486,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 9 m), cách đường lớn 202 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756225227542615,
+106.6907376605669
+],
+"d_main": 202,
+"brand": ""
+},
+{
+"osm": "node/6388617837",
+"campus": "q5",
+"name": "Cà Phê Moschino",
+"lat": 10.7549623,
+"lng": 106.6921163,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 13 m), cách đường lớn 204 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756355972642544,
+106.69088938569448
+],
+"d_main": 204,
+"brand": ""
+},
+{
+"osm": "node/6388617839",
+"campus": "q5",
+"name": "Hạt Cafe Quán",
+"lat": 10.7550374,
+"lng": 106.6922329,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 14 m), cách đường lớn 206 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756454546808664,
+106.69100390121439
+],
+"d_main": 206,
+"brand": ""
+},
+{
+"osm": "node/6388617840",
+"campus": "q5",
+"name": "Coffee Box",
+"lat": 10.755075,
+"lng": 106.6922792,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 14 m), cách đường lớn 201 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Khoái",
+"entry": [
+10.755932346347347,
+106.69390370810339
+],
+"d_main": 201,
+"brand": ""
+},
+{
+"osm": "node/6388617991",
+"campus": "q5",
+"name": "Đồng Xanh Coffee",
+"lat": 10.7551145,
+"lng": 106.6920512,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 5 m), cách đường lớn 187 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756389727624633,
+106.69092855717369
+],
+"d_main": 187,
+"brand": ""
+},
+{
+"osm": "node/6388617992",
+"campus": "q5",
+"name": "Trung Tâm Thẩm Mỹ Viện Kelly Beauty;Cà Phê Morning",
+"lat": 10.7550796,
+"lng": 106.6920016,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 5 m), cách đường lớn 186 m"
+],
+"pricey": false,
+"main_road": "Bến Vân Đồn",
+"entry": [
+10.756350368856259,
+106.69088288269597
+],
+"d_main": 186,
+"brand": ""
+},
+{
+"osm": "node/6520653687",
+"campus": "q5",
+"name": "Quán Ăn Hoàng Lan",
+"lat": 10.7634,
+"lng": 106.6651284,
+"amenity": "food_court",
+"cuisine": "",
+"hn": "",
+"street": "Hẻm 486 Vĩnh Viễn",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 486 Vĩnh Viễn",
+"sát hẻm (service, 1 m), cách đường lớn 31 m"
+],
+"pricey": false,
+"main_road": "Vĩnh Viễn",
+"entry": [
+10.763126260269296,
+106.6651939608956
+],
+"d_main": 31,
+"brand": ""
+},
+{
+"osm": "node/6646212286",
+"campus": "q5",
+"name": "Quán Ốc Chị Hồng",
+"lat": 10.7803951,
+"lng": 106.6785501,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "Hẻm 210 CMTT",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 210 CMTT",
+"sát hẻm (service, 2 m), cách đường lớn 52 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Phúc Nguyên",
+"entry": [
+10.780801430057648,
+106.67879743533217
+],
+"d_main": 52,
+"brand": ""
+},
+{
+"osm": "node/6646675191",
+"campus": "q5",
+"name": "Gỏi cuốn Ngon Ngon",
+"lat": 10.7599404,
+"lng": 106.6794454,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "322/15",
+"street": "Đường An Dương Vương",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 322/15",
+"sát hẻm (service, 14 m), cách đường lớn 34 m"
+],
+"pricey": false,
+"main_road": "An Dương Vương",
+"entry": [
+10.759657763371253,
+106.67956144141218
+],
+"d_main": 34,
+"brand": ""
+},
+{
+"osm": "node/6690830385",
+"campus": "q5",
+"name": "Quán Chay Chị Củ",
+"lat": 10.7592259,
+"lng": 106.6921641,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "4/7",
+"street": "Đường Trần Ðình Xu",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 4/7"
+],
+"pricey": false,
+"main_road": "Trần Đình Xu",
+"entry": [
+10.759238282537263,
+106.69219235799093
+],
+"d_main": 3,
+"brand": ""
+},
+{
+"osm": "node/6959713185",
+"campus": "q5",
+"name": "Quán Mèo Mập",
+"lat": 10.7700723,
+"lng": 106.6811389,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "51/9A",
+"street": "Cao Thắng",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 51/9A",
+"sát hẻm (service, 2 m), cách đường lớn 69 m"
+],
+"pricey": false,
+"main_road": "Cao Thắng",
+"entry": [
+10.770547458264351,
+106.68155386776507
+],
+"d_main": 69,
+"brand": ""
+},
+{
+"osm": "node/7041626589",
+"campus": "q5",
+"name": "Phở Muslim",
+"lat": 10.7576354,
+"lng": 106.687285,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 2 m), cách đường lớn 70 m"
+],
+"pricey": false,
+"main_road": "Trần Hưng Đạo",
+"entry": [
+10.758053645456517,
+106.68680009157053
+],
+"d_main": 70,
+"brand": ""
+},
+{
+"osm": "node/8928974755",
+"campus": "q5",
+"name": "Cà Phê TA",
+"lat": 10.7683911,
+"lng": 106.6645604,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "3/53/4",
+"street": "Thành Thái",
+"opening_hours": "Mo-Su 06:00-22:00",
+"alley": true,
+"reasons": [
+"số nhà 3/53/4",
+"sát hẻm (service, 1 m), cách đường lớn 178 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Ngọc Lộc",
+"entry": [
+10.767688958511396,
+106.66310012003223
+],
+"d_main": 178,
+"brand": ""
+},
+{
+"osm": "node/9584673033",
+"campus": "q5",
+"name": "Quán Làng Ốc - Dương Bá Trạc",
+"lat": 10.7423839,
+"lng": 106.6895503,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 9 m), cách đường lớn 123 m"
+],
+"pricey": false,
+"main_road": "",
+"entry": [
+10.7427079,
+106.6884774
+],
+"d_main": 123,
+"brand": ""
+},
+{
+"osm": "node/10208698771",
+"campus": "q5",
+"name": "Kalf Coffee & Tea",
+"lat": 10.7784708,
+"lng": 106.6985896,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "178/15B",
+"street": "Pasteur",
+"opening_hours": "Mo-Sa 07:00-16:00",
+"alley": true,
+"reasons": [
+"số nhà 178/15B",
+"sát hẻm (service, 9 m), cách đường lớn 36 m"
+],
+"pricey": false,
+"main_road": "Pasteur",
+"entry": [
+10.778226448674223,
+106.69837299972167
+],
+"d_main": 36,
+"brand": ""
+},
+{
+"osm": "node/10692906351",
+"campus": "q5",
+"name": "Rau Ơi",
+"lat": 10.768605,
+"lng": 106.6979483,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "55/15",
+"street": "Le Thi Hong Gam",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 55/15",
+"sát hẻm (residential, 5 m), cách đường lớn 51 m"
+],
+"pricey": false,
+"main_road": "Lê Thị Hồng Gấm",
+"entry": [
+10.768950711346855,
+106.69763376506195
+],
+"d_main": 51,
+"brand": ""
+},
+{
+"osm": "node/10694753745",
+"campus": "q5",
+"name": "Bep Me In",
+"lat": 10.7675414,
+"lng": 106.698786,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "Mo-Su 10:30-22:30",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 6 m), cách đường lớn 53 m"
+],
+"pricey": false,
+"main_road": "Ký Con",
+"entry": [
+10.767212428393323,
+106.69842739277965
+],
+"d_main": 53,
+"brand": ""
+},
+{
+"osm": "node/10707993054",
+"campus": "q5",
+"name": "Đen Cafe",
+"lat": 10.7568215,
+"lng": 106.6891981,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "350/54",
+"street": "Hẻm TK24B Nguyễn Cảnh Chân",
+"opening_hours": "Su,Tu-Sa,Mo 06:00-17:00",
+"alley": true,
+"reasons": [
+"số nhà 350/54",
+"đường Hẻm TK24B Nguyễn Cảnh Chân",
+"sát hẻm (service, 8 m), cách đường lớn 37 m"
+],
+"pricey": false,
+"main_road": "Võ Văn Kiệt",
+"entry": [
+10.756571229504802,
+106.68942602882869
+],
+"d_main": 37,
+"brand": ""
+},
+{
+"osm": "node/10752401490",
+"campus": "q5",
+"name": "Le Mékong",
+"lat": 10.7782912,
+"lng": 106.6908268,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 11 m), cách đường lớn 61 m"
+],
+"pricey": false,
+"main_road": "Trần Quốc Thảo",
+"entry": [
+10.778697887845889,
+106.69120819861772
+],
+"d_main": 61,
+"brand": ""
+},
+{
+"osm": "node/11056054205",
+"campus": "q5",
+"name": "Café 30/4",
+"lat": 10.7765828,
+"lng": 106.696011,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 22 m), cách đường lớn 143 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Du",
+"entry": [
+10.7757289,
+106.6969924
+],
+"d_main": 143,
+"brand": ""
+},
+{
+"osm": "node/11056307307",
+"campus": "q5",
+"name": "Dinh Độc Lập Cafe",
+"lat": 10.7766797,
+"lng": 106.6971987,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 24 m), cách đường lớn 54 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Du",
+"entry": [
+10.776348561291323,
+106.69756428491002
+],
+"d_main": 54,
+"brand": ""
+},
+{
+"osm": "node/11068177923",
+"campus": "q5",
+"name": "HolaFresh Nguyễn Đình Chiểu",
+"lat": 10.7718359,
+"lng": 106.6839931,
+"amenity": "fast_food",
+"cuisine": "juice",
+"hn": "361/1A",
+"street": "Nguyễn Đình Chiểu",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 361/1A"
+],
+"pricey": false,
+"main_road": "Nguyễn Đình Chiểu",
+"entry": [
+10.771929432145567,
+106.6838954916818
+],
+"d_main": 15,
+"brand": ""
+},
+{
+"osm": "node/11616168569",
+"campus": "q5",
+"name": "Bếp Mẹ Ỉn",
+"lat": 10.7739049,
+"lng": 106.6981873,
+"amenity": "restaurant",
+"cuisine": "regional",
+"hn": "136/9",
+"street": "Lê Thánh Tôn",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 136/9",
+"sát hẻm (service, 16 m), cách đường lớn 38 m"
+],
+"pricey": false,
+"main_road": "Lê Thánh Tôn",
+"entry": [
+10.773623563548307,
+106.69838068479656
+],
+"d_main": 38,
+"brand": ""
+},
+{
+"osm": "node/11909342969",
+"campus": "q5",
+"name": "Ba Xa Ch",
+"lat": 10.7785214,
+"lng": 106.6986733,
+"amenity": "restaurant",
+"cuisine": "coffee_shop;regional;tea",
+"hn": "178/4",
+"street": "Đường Pasteur",
+"opening_hours": "Mo-Su 09:00-22:00",
+"alley": true,
+"reasons": [
+"số nhà 178/4",
+"sát hẻm (service, 5 m), cách đường lớn 46 m"
+],
+"pricey": false,
+"main_road": "Pasteur",
+"entry": [
+10.778207397933866,
+106.69839495914151
+],
+"d_main": 46,
+"brand": ""
+},
+{
+"osm": "node/12328816301",
+"campus": "q5",
+"name": "Cô Tuyêt",
+"lat": 10.775162,
+"lng": 106.6826764,
+"amenity": "fast_food",
+"cuisine": "",
+"hn": "",
+"street": "Hẻm 335 Điện Biên Phủ",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 335 Điện Biên Phủ",
+"sát hẻm (residential, 2 m), cách đường lớn 59 m"
+],
+"pricey": false,
+"main_road": "Điện Biên Phủ",
+"entry": [
+10.775576237861998,
+106.68233580952902
+],
+"d_main": 59,
+"brand": ""
+},
+{
+"osm": "node/12328816302",
+"campus": "q5",
+"name": "A Bao",
+"lat": 10.7648756,
+"lng": 106.6765439,
+"amenity": "fast_food",
+"cuisine": "",
+"hn": "",
+"street": "Hẻm 105 Hồ Thị Kỷ",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 105 Hồ Thị Kỷ",
+"sát hẻm (service, 2 m), cách đường lớn 58 m"
+],
+"pricey": false,
+"main_road": "Hồ Thị Kỷ",
+"entry": [
+10.765063200098274,
+106.67704368205487
+],
+"d_main": 58,
+"brand": ""
+},
+{
+"osm": "node/12328816501",
+"campus": "q5",
+"name": "Hồ Thị Kỷ",
+"lat": 10.7651009,
+"lng": 106.6764346,
+"amenity": "fast_food",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 1 m), cách đường lớn 61 m"
+],
+"pricey": false,
+"main_road": "Hồ Thị Kỷ",
+"entry": [
+10.765298791759768,
+106.67695246965543
+],
+"d_main": 61,
+"brand": ""
+},
+{
+"osm": "node/12344428048",
+"campus": "q5",
+"name": "Hom Nay Cafe",
+"lat": 10.7692839,
+"lng": 106.7010267,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 3 m), cách đường lớn 78 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Công Trứ",
+"entry": [
+10.76875445742786,
+106.70149755996934
+],
+"d_main": 78,
+"brand": ""
+},
+{
+"osm": "node/12458578633",
+"campus": "q5",
+"name": "Đảo Space",
+"lat": 10.7657623,
+"lng": 106.6890133,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "137/2",
+"street": "Đường Cống Quỳnh",
+"opening_hours": "Mo-Su 07:30-22:30",
+"alley": true,
+"reasons": [
+"số nhà 137/2",
+"sát hẻm (service, 22 m), cách đường lớn 63 m"
+],
+"pricey": false,
+"main_road": "Cống Quỳnh",
+"entry": [
+10.766279931902012,
+106.6892447282091
+],
+"d_main": 63,
+"brand": ""
+},
+{
+"osm": "node/12470978272",
+"campus": "q5",
+"name": "O Plant Based",
+"lat": 10.7713047,
+"lng": 106.7029679,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "69/4",
+"street": "Tôn Thất Ðạm",
+"opening_hours": "Mo-Su 08:00-22:00",
+"alley": true,
+"reasons": [
+"số nhà 69/4"
+],
+"pricey": false,
+"main_road": "Hàm Nghi",
+"entry": [
+10.77105015801296,
+106.70295736752614
+],
+"d_main": 28,
+"brand": ""
+},
+{
+"osm": "node/12499995979",
+"campus": "q5",
+"name": "Chè Cô Có",
+"lat": 10.7644666,
+"lng": 106.6768478,
+"amenity": "cafe",
+"cuisine": "dessert",
+"hn": "19",
+"street": "Hẻm 51 Hồ Thị Kỷ",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 51 Hồ Thị Kỷ",
+"sát hẻm (service, 3 m), cách đường lớn 43 m"
+],
+"pricey": false,
+"main_road": "Hồ Thị Kỷ",
+"entry": [
+10.764605789657745,
+106.67721908160422
+],
+"d_main": 43,
+"brand": ""
+},
+{
+"osm": "node/12503302172",
+"campus": "q5",
+"name": "Mì Xào Thanh Phát",
+"lat": 10.7689247,
+"lng": 106.6778658,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "Mo-Su 13:00-22:00",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 6 m), cách đường lớn 64 m"
+],
+"pricey": false,
+"main_road": "Đường Nguyễn Thiện Thuật",
+"entry": [
+10.769372512356695,
+106.67823766471943
+],
+"d_main": 64,
+"brand": ""
+},
+{
+"osm": "node/12550759028",
+"campus": "q5",
+"name": "The Thousand Beans",
+"lat": 10.7669375,
+"lng": 106.6640859,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 6 m), cách đường lớn 60 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Ngọc Lộc",
+"entry": [
+10.76665373047465,
+106.66361852262011
+],
+"d_main": 60,
+"brand": ""
+},
+{
+"osm": "node/12646947646",
+"campus": "q5",
+"name": "Qúan Cơm Chay Phúc Ấn An Gia",
+"lat": 10.7796141,
+"lng": 106.6696232,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "3",
+"street": "Hẻm 163/21 Tô Hiến Thành",
+"opening_hours": "Mo-Su 10:00-14:00,16:00-21:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 163/21 Tô Hiến Thành",
+"sát hẻm (service, 9 m), cách đường lớn 126 m"
+],
+"pricey": false,
+"main_road": "Tô Hiến Thành",
+"entry": [
+10.780528248899138,
+106.66894256035087
+],
+"d_main": 126,
+"brand": ""
+},
+{
+"osm": "node/12658292848",
+"campus": "q5",
+"name": "Chay Bodhi",
+"lat": 10.7840034,
+"lng": 106.682138,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "8",
+"street": "Hẻm 14 Kỳ Đồng",
+"opening_hours": "Mo-Su 06:30-20:30",
+"alley": true,
+"reasons": [
+"đường Hẻm 14 Kỳ Đồng",
+"sát hẻm (residential, 9 m), cách đường lớn 69 m"
+],
+"pricey": false,
+"main_road": "Kỳ Đồng",
+"entry": [
+10.783735359836058,
+106.68270731770498
+],
+"d_main": 69,
+"brand": ""
+},
+{
+"osm": "node/12767970949",
+"campus": "q5",
+"name": "Bánh Canh Ghẹ Hẻm Mát",
+"lat": 10.7697455,
+"lng": 106.6916041,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "89/3",
+"street": "Hẻm 89 Nguyễn Trãi",
+"opening_hours": "Mo-Fr,Su 10:00-21:00",
+"alley": true,
+"reasons": [
+"số nhà 89/3",
+"đường Hẻm 89 Nguyễn Trãi",
+"sát hẻm (service, 1 m), cách đường lớn 38 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.77002212711929,
+106.6914037525433
+],
+"d_main": 38,
+"brand": ""
+},
+{
+"osm": "node/12813231586",
+"campus": "q5",
+"name": "Cô Ba Ân - Cao Lầu Hội An",
+"lat": 10.780396,
+"lng": 106.676164,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "387/12",
+"street": "Cách Mạng Tháng Tám",
+"opening_hours": "Su-Fr 10:30-14:00 & 16:30-20:30",
+"alley": true,
+"reasons": [
+"số nhà 387/12",
+"sát hẻm (service, 4 m), cách đường lớn 35 m"
+],
+"pricey": false,
+"main_road": "Cách Mạng Tháng Tám",
+"entry": [
+10.780670570979002,
+106.67631409536635
+],
+"d_main": 35,
+"brand": ""
+},
+{
+"osm": "node/12839797359",
+"campus": "q5",
+"name": "Tiệm Chay Mộc Lâm Duyên",
+"lat": 10.7653387,
+"lng": 106.6856668,
+"amenity": "restaurant",
+"cuisine": "vietnamese;cantonese;chinese",
+"hn": "D9",
+"street": "Hẻm 212B Nguyễn Trãi",
+"opening_hours": "Mo-Su 08:00-14:00,16:00-22:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 212B Nguyễn Trãi",
+"sát hẻm (residential, 9 m), cách đường lớn 211 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.764702498441345,
+106.68748859937281
+],
+"d_main": 211,
+"brand": ""
+},
+{
+"osm": "node/12878285648",
+"campus": "q5",
+"name": "Bánh Cuốn Nóng Hào Hoa",
+"lat": 10.7730605,
+"lng": 106.6963254,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "177/1",
+"street": "Hẻm 177 Lý Tự Trọng",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 177/1",
+"đường Hẻm 177 Lý Tự Trọng",
+"sát hẻm (service, 3 m), cách đường lớn 33 m"
+],
+"pricey": false,
+"main_road": "Lý Tự Trọng",
+"entry": [
+10.773303856775515,
+106.69614844960698
+],
+"d_main": 33,
+"brand": ""
+},
+{
+"osm": "node/13061276101",
+"campus": "q5",
+"name": "Nhà Tú",
+"lat": 10.7751942,
+"lng": 106.6895763,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 5 m), cách đường lớn 45 m"
+],
+"pricey": false,
+"main_road": "Bà Huyện Thanh Quan",
+"entry": [
+10.77548982838774,
+106.68985296153281
+],
+"d_main": 45,
+"brand": ""
+},
+{
+"osm": "node/13138020239",
+"campus": "q5",
+"name": "Bếp Chay An Nhiên Viên",
+"lat": 10.7757418,
+"lng": 106.6747281,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 5 m), cách đường lớn 93 m"
+],
+"pricey": false,
+"main_road": "Cao Thắng",
+"entry": [
+10.774902086242562,
+106.67467200467316
+],
+"d_main": 93,
+"brand": ""
+},
+{
+"osm": "node/13272234765",
+"campus": "q5",
+"name": "The Joi Factory",
+"lat": 10.765341,
+"lng": 106.6865537,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 10 m), cách đường lớn 120 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.76497247093672,
+106.6875868365692
+],
+"d_main": 120,
+"brand": ""
+},
+{
+"osm": "node/13294837801",
+"campus": "q5",
+"name": "Bề Bề Nội - Hương Vị Hà Nội Xưa",
+"lat": 10.7748387,
+"lng": 106.7003476,
+"amenity": "restaurant",
+"cuisine": "vietnamese;63/5_pasteur;breakfast;lunch;noodle;crab;mantis_shrimp;bún_riêu;bề_bề;tôm_tít;tôm_tích;hà_nội_xưa;hanoi;hanoi_old_quarter;local_food;traditional_food",
+"hn": "63/5",
+"street": "Hẻm 63 Pasteur",
+"opening_hours": "Mo-Su 06:00-15:00",
+"alley": true,
+"reasons": [
+"số nhà 63/5",
+"đường Hẻm 63 Pasteur",
+"sát hẻm (service, 4 m), cách đường lớn 44 m"
+],
+"pricey": false,
+"main_road": "Pasteur",
+"entry": [
+10.774998378162868,
+106.70071750800541
+],
+"d_main": 44,
+"brand": ""
+},
+{
+"osm": "node/13378303020",
+"campus": "q5",
+"name": "Tu Li Ku Su",
+"lat": 10.7651524,
+"lng": 106.6914875,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 4 m), cách đường lớn 65 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Cư Trinh",
+"entry": [
+10.764599129225681,
+106.69169956058073
+],
+"d_main": 65,
+"brand": ""
+},
+{
+"osm": "node/13528371801",
+"campus": "q5",
+"name": "Bánh Mì",
+"lat": 10.7713595,
+"lng": 106.6677793,
+"amenity": "fast_food",
+"cuisine": "sandwich",
+"hn": "",
+"street": "",
+"opening_hours": "Mo-Su 07:00-10:30",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 2 m), cách đường lớn 63 m"
+],
+"pricey": false,
+"main_road": "",
+"entry": [
+10.771829,
+106.6681087
+],
+"d_main": 63,
+"brand": ""
+},
+{
+"osm": "node/13528692501",
+"campus": "q5",
+"name": "A Priori Coffee House",
+"lat": 10.7727773,
+"lng": 106.6684402,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "11",
+"street": "Hẻm 449 Sư Vạn Hạnh",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 449 Sư Vạn Hạnh",
+"sát hẻm (residential, 3 m), cách đường lớn 63 m"
+],
+"pricey": false,
+"main_road": "Sư Vạn Hạnh",
+"entry": [
+10.773043126018718,
+106.66894836023138
+],
+"d_main": 63,
+"brand": ""
+},
+{
+"osm": "node/13531426401",
+"campus": "q5",
+"name": "Mai Cà Phê",
+"lat": 10.7724315,
+"lng": 106.6660941,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "38",
+"street": "Hẻm 82 Thành Thái",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 82 Thành Thái",
+"sát hẻm (residential, 1 m), cách đường lớn 96 m"
+],
+"pricey": false,
+"main_road": "Thành Thái",
+"entry": [
+10.772131041593987,
+106.66527490679486
+],
+"d_main": 96,
+"brand": ""
+},
+{
+"osm": "node/13532747402",
+"campus": "q5",
+"name": "Bánh Mì Hà Nội",
+"lat": 10.7720119,
+"lng": 106.661941,
+"amenity": "fast_food",
+"cuisine": "sandwich;sticky_rice;snacks",
+"hn": "",
+"street": "Hẻm 7A Thành Thái",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 7A Thành Thái",
+"sát hẻm (residential, 3 m), cách đường lớn 152 m"
+],
+"pricey": false,
+"main_road": "Tô Hiến Thành",
+"entry": [
+10.772816276462391,
+106.66081554244866
+],
+"d_main": 152,
+"brand": ""
+},
+{
+"osm": "node/13534051304",
+"campus": "q5",
+"name": "Tàu Hủ Chà Neo",
+"lat": 10.7710123,
+"lng": 106.6667692,
+"amenity": "cafe",
+"cuisine": "dessert;bubble_tea;flan",
+"hn": "458/109",
+"street": "Đường 3 Tháng 2",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 458/109",
+"sát hẻm (residential, 2 m), cách đường lớn 109 m"
+],
+"pricey": false,
+"main_road": "Thành Thái",
+"entry": [
+10.770663528159057,
+106.66583884131765
+],
+"d_main": 109,
+"brand": ""
+},
+{
+"osm": "node/13542358762",
+"campus": "q5",
+"name": "Jayu",
+"lat": 10.7830488,
+"lng": 106.6810891,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 5 m), cách đường lớn 63 m"
+],
+"pricey": false,
+"main_road": "Trương Định",
+"entry": [
+10.783567353800928,
+106.68133297538733
+],
+"d_main": 63,
+"brand": ""
+},
+{
+"osm": "node/13742629605",
+"campus": "q5",
+"name": "Cơm Chay Yến Mai",
+"lat": 10.7666041,
+"lng": 106.6609185,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 4 m), cách đường lớn 176 m"
+],
+"pricey": false,
+"main_road": "Lý Thường Kiệt",
+"entry": [
+10.766180126868658,
+106.65937157132242
+],
+"d_main": 176,
+"brand": ""
+},
+{
+"osm": "node/13754786002",
+"campus": "q5",
+"name": "Nyna",
+"lat": 10.7652892,
+"lng": 106.6860308,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 8 m), cách đường lớn 172 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.764761565374274,
+106.6875099735413
+],
+"d_main": 172,
+"brand": ""
+},
+{
+"osm": "node/13913454078",
+"campus": "q5",
+"name": "Cà phê Nha",
+"lat": 10.7587908,
+"lng": 106.6851494,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "385E3",
+"street": "Hẻm 385 Đường Nguyễn Trãi",
+"opening_hours": "Mo-Su 09:00-21:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 385 Đường Nguyễn Trãi",
+"sát hẻm (service, 5 m), cách đường lớn 84 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Văn Cừ",
+"entry": [
+10.758509638476694,
+106.68443660688253
+],
+"d_main": 84,
+"brand": ""
+},
+{
+"osm": "node/13951468701",
+"campus": "q5",
+"name": "RingRing Artisan Gelato",
+"lat": 10.764988,
+"lng": 106.6882719,
+"amenity": "ice_cream",
+"cuisine": "",
+"hn": "28",
+"street": "Hẻm 233 Nguyễn Trãi",
+"opening_hours": "Tu-Su 14:00-22:30",
+"alley": true,
+"reasons": [
+"đường Hẻm 233 Nguyễn Trãi",
+"sát hẻm (residential, 12 m), cách đường lớn 70 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.765209037368603,
+106.68767641373432
+],
+"d_main": 70,
+"brand": ""
+},
+{
+"osm": "node/14141553921",
+"campus": "q5",
+"name": "Caztus Ice Blended",
+"lat": 10.7706872,
+"lng": 106.6869619,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "153/11A",
+"street": "Hẻm 153 Nguyễn Thị Minh Khai",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 153/11A",
+"đường Hẻm 153 Nguyễn Thị Minh Khai"
+],
+"pricey": false,
+"main_road": "Nguyễn Thị Minh Khai",
+"entry": [
+10.770810709532396,
+106.68682785043639
+],
+"d_main": 20,
+"brand": ""
+},
+{
+"osm": "node/14167985562",
+"campus": "q5",
+"name": "Bún Mắm Cô Bình",
+"lat": 10.754833,
+"lng": 106.6677511,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "Đường Nguyễn Trãi",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (residential, 8 m), cách đường lớn 59 m"
+],
+"pricey": false,
+"main_road": "Mạc Thiên Tích",
+"entry": [
+10.755359966831408,
+106.6676446058052
+],
+"d_main": 59,
+"brand": ""
+},
+{
+"osm": "node/14197431167",
+"campus": "q5",
+"name": "Every Half Coffee Roasters - Võ Thị Sáu",
+"lat": 10.7828904,
+"lng": 106.6851125,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "232/23",
+"street": "Võ Thị Sáu",
+"opening_hours": "Mo-Su 07:00-21:30",
+"alley": true,
+"reasons": [
+"số nhà 232/23",
+"sát hẻm (residential, 9 m), cách đường lớn 113 m"
+],
+"pricey": false,
+"main_road": "Trần Quốc Thảo",
+"entry": [
+10.783624976826404,
+106.68583158799835
+],
+"d_main": 113,
+"brand": ""
+},
+{
+"osm": "node/14280377374",
+"campus": "q5",
+"name": "Hủ Tiêu Chay Mỹ Tho Chị Ba",
+"lat": 10.7670305,
+"lng": 106.6852064,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "",
+"street": "",
+"opening_hours": "Mo-Su 07:30-20:00",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 5 m), cách đường lớn 65 m"
+],
+"pricey": false,
+"main_road": "Phạm Viết Chánh",
+"entry": [
+10.767524238692506,
+106.68487858129768
+],
+"d_main": 65,
+"brand": ""
+},
+{
+"osm": "way/1042838319",
+"campus": "q5",
+"name": "Bò Né Thanh Tuyền",
+"lat": 10.7655205,
+"lng": 106.7041881,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "6",
+"street": "Hẻm 20 Nguyễn Trường Tộ",
+"opening_hours": "Mo-Su 06:00-11:00",
+"alley": true,
+"reasons": [
+"đường Hẻm 20 Nguyễn Trường Tộ",
+"sát hẻm (residential, 8 m), cách đường lớn 59 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trường Tộ",
+"entry": [
+10.76573183498109,
+106.70468629257509
+],
+"d_main": 59,
+"brand": ""
+},
+{
+"osm": "way/1223486848",
+"campus": "q5",
+"name": "Si Cafe",
+"lat": 10.7578205,
+"lng": 106.6859437,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "286/1",
+"street": "Trần Hưng Ðạo",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 286/1",
+"sát hẻm (residential, 8 m), cách đường lớn 29 m"
+],
+"pricey": false,
+"main_road": "Trần Hưng Đạo",
+"entry": [
+10.757648680985426,
+106.68614251537878
+],
+"d_main": 29,
+"brand": ""
+},
+{
+"osm": "way/1444550332",
+"campus": "q5",
+"name": "Galaxy Tường Lam",
+"lat": 10.7589596,
+"lng": 106.6673751,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "520/35",
+"street": "Đường Ngô Gia Tự",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 520/35",
+"sát hẻm (residential, 6 m), cách đường lớn 67 m"
+],
+"pricey": false,
+"main_road": "Ngô Gia Tự",
+"entry": [
+10.75860516740112,
+106.66786670685813
+],
+"d_main": 67,
+"brand": ""
+},
+{
+"osm": "way/1456717152",
+"campus": "q5",
+"name": "Lục Diệp",
+"lat": 10.755318,
+"lng": 106.6690139,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "149/19",
+"street": "Đường Nguyễn Tri Phương",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 149/19",
+"sát hẻm (service, 12 m), cách đường lớn 36 m"
+],
+"pricey": false,
+"main_road": "Phước Hưng",
+"entry": [
+10.75524893735745,
+106.66868814542427
+],
+"d_main": 36,
+"brand": ""
+},
+{
+"osm": "way/1460728004",
+"campus": "q5",
+"name": "Bún Bò Huế A. Tuấn",
+"lat": 10.7645128,
+"lng": 106.678225,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "Mo-Su 06:30-21:00",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 5 m), cách đường lớn 99 m"
+],
+"pricey": false,
+"main_road": "Hồ Thị Kỷ",
+"entry": [
+10.76419418810573,
+106.67737689975627
+],
+"d_main": 99,
+"brand": ""
+},
+{
+"osm": "way/1461456034",
+"campus": "q5",
+"name": "Hủ Tiếu Liên",
+"lat": 10.7659887,
+"lng": 106.6764299,
+"amenity": "restaurant",
+"cuisine": "vietnamese;noodle",
+"hn": "13",
+"street": "Hẻm 103 Hồ Thị Kỷ",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"đường Hẻm 103 Hồ Thị Kỷ",
+"sát hẻm (service, 9 m), cách đường lớn 26 m"
+],
+"pricey": false,
+"main_road": "Hồ Thị Kỷ",
+"entry": [
+10.766074980499035,
+106.67664939214748
+],
+"d_main": 26,
+"brand": ""
+},
+{
+"osm": "way/1468140263",
+"campus": "q5",
+"name": "Mai Phương",
+"lat": 10.7570106,
+"lng": 106.6797083,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "129/14",
+"street": "Đường Nguyễn Trãi",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 129/14",
+"sát hẻm (service, 2 m), cách đường lớn 83 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.757703985927249,
+106.67942388170856
+],
+"d_main": 83,
+"brand": ""
+},
+{
+"osm": "way/1531436948",
+"campus": "q5",
+"name": "Mai Thanh",
+"lat": 10.7553765,
+"lng": 106.6749064,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "349/8",
+"street": "Đường Nguyễn Trãi",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 349/8",
+"sát hẻm (service, 5 m), cách đường lớn 44 m"
+],
+"pricey": false,
+"main_road": "Nguyễn Trãi",
+"entry": [
+10.755739230792157,
+106.67474192312858
+],
+"d_main": 44,
+"brand": ""
+},
+{
+"osm": "way/1531591170",
+"campus": "q5",
+"name": "Speit",
+"lat": 10.7552389,
+"lng": 106.6749804,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "349/16",
+"street": "Đường Nguyễn Trãi",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 349/16",
+"sát hẻm (service, 7 m), cách đường lớn 46 m"
+],
+"pricey": false,
+"main_road": "Đường Phan Văn Trị",
+"entry": [
+10.754840888955094,
+106.67511299673872
+],
+"d_main": 46,
+"brand": ""
+},
+{
+"osm": "way/1531675820",
+"campus": "q5",
+"name": "Hoành thánh - Bún xào - Gỏi cuốn",
+"lat": 10.7555204,
+"lng": 106.6759045,
+"amenity": "restaurant",
+"cuisine": "vietnamese",
+"hn": "440/16",
+"street": "Đường Phan Văn Trị",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 440/16",
+"sát hẻm (service, 4 m), cách đường lớn 44 m"
+],
+"pricey": false,
+"main_road": "Đường Phan Văn Trị",
+"entry": [
+10.75514054195914,
+106.676031125063
+],
+"d_main": 44,
+"brand": ""
+},
+{
+"osm": "way/1533417485",
+"campus": "q5",
+"name": "Bún Tám Nga",
+"lat": 10.7565545,
+"lng": 106.6789128,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "80/24",
+"street": "Đường Lê Hồng Phong",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 80/24",
+"sát hẻm (service, 3 m), cách đường lớn 59 m"
+],
+"pricey": false,
+"main_road": "Lê Hồng Phong",
+"entry": [
+10.75638356497814,
+106.67840003563349
+],
+"d_main": 59,
+"brand": ""
+},
+{
+"osm": "way/1536918522",
+"campus": "q5",
+"name": "Nanbiri.sg",
+"lat": 10.7512556,
+"lng": 106.6649168,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "4/7",
+"street": "Đường Xóm Chỉ",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 4/7"
+],
+"pricey": false,
+"main_road": "Đường Xóm Chỉ",
+"entry": [
+10.751074192173338,
+106.66494141632266
+],
+"d_main": 20,
+"brand": ""
+},
+{
+"osm": "way/1543936736",
+"campus": "q5",
+"name": "Chuchu",
+"lat": 10.7545223,
+"lng": 106.6762896,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "431/19",
+"street": "Đường Phan Văn Trị",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 431/19",
+"sát hẻm (service, 7 m), cách đường lớn 51 m"
+],
+"pricey": false,
+"main_road": "Trần Hưng Đạo",
+"entry": [
+10.754080147572026,
+106.67641271998828
+],
+"d_main": 51,
+"brand": ""
+},
+{
+"osm": "node/4250209622",
+"campus": "lang",
+"name": "Caffe El libro",
+"lat": 10.847557,
+"lng": 106.7765674,
+"amenity": "cafe",
+"cuisine": "coffee_shop",
+"hn": "73/1A",
+"street": "Lê Văn Việt",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 73/1A",
+"sát hẻm (residential, 4 m), cách đường lớn 27 m"
+],
+"pricey": false,
+"main_road": "Lê Văn Việt",
+"entry": [
+10.847348918578712,
+106.77644408356683
+],
+"d_main": 27,
+"brand": ""
+},
+{
+"osm": "node/4838067289",
+"campus": "lang",
+"name": "Iwans coffee & Tea",
+"lat": 10.8739878,
+"lng": 106.7996091,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 12 m), cách đường lớn 63 m"
+],
+"pricey": false,
+"main_road": "Quảng Trường Sáng Tạo",
+"entry": [
+10.8743742,
+106.8000326
+],
+"d_main": 63,
+"brand": ""
+},
+{
+"osm": "node/5761145864",
+"campus": "lang",
+"name": "Cà Phê iCoffee",
+"lat": 10.8492914,
+"lng": 106.7999672,
+"amenity": "restaurant",
+"cuisine": "coffee_shop;lunch",
+"hn": "T2-4",
+"street": "Đường D1",
+"opening_hours": "Mo-Fr 09:00-17:00",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 19 m), cách đường lớn 44 m"
+],
+"pricey": false,
+"main_road": "Đường D1",
+"entry": [
+10.849575733462684,
+106.80024599702826
+],
+"d_main": 44,
+"brand": ""
+},
+{
+"osm": "node/11027668093",
+"campus": "lang",
+"name": "Get Go",
+"lat": 10.8517111,
+"lng": 106.8144948,
+"amenity": "restaurant",
+"cuisine": "bubble_tea;snacks",
+"hn": "18/19",
+"street": "Đường Hoàng Hữu Nam",
+"opening_hours": "Mo-Su 10:00-24:00",
+"alley": true,
+"reasons": [
+"số nhà 18/19",
+"sát hẻm (service, 2 m), cách đường lớn 90 m"
+],
+"pricey": false,
+"main_road": "Hoàng Hữu Nam",
+"entry": [
+10.85168115909594,
+106.81367254669678
+],
+"d_main": 90,
+"brand": ""
+},
+{
+"osm": "node/12288952801",
+"campus": "lang",
+"name": "Góc chill cafe",
+"lat": 10.8542155,
+"lng": 106.7978561,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "",
+"street": "intel prods Vietnam",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 15 m), cách đường lớn 166 m"
+],
+"pricey": false,
+"main_road": "Đường D1",
+"entry": [
+10.85314471875838,
+106.79679204427585
+],
+"d_main": 166,
+"brand": ""
+},
+{
+"osm": "node/12288965701",
+"campus": "lang",
+"name": "Chill corner",
+"lat": 10.8542674,
+"lng": 106.7978822,
+"amenity": "cafe",
+"cuisine": "",
+"hn": "2",
+"street": "Đường D1",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 9 m), cách đường lớn 172 m"
+],
+"pricey": false,
+"main_road": "Đường D1",
+"entry": [
+10.8533861,
+106.796587
+],
+"d_main": 172,
+"brand": ""
+},
+{
+"osm": "node/12422922460",
+"campus": "lang",
+"name": "Bún đậu Thị Nở (cơ sở 5)",
+"lat": 10.8854089,
+"lng": 106.7824598,
+"amenity": "restaurant",
+"cuisine": "",
+"hn": "147/05",
+"street": "Lương Định Của",
+"opening_hours": "",
+"alley": true,
+"reasons": [
+"số nhà 147/05"
+],
+"pricey": false,
+"main_road": "Lương Định Của",
+"entry": [
+10.885355208692124,
+106.78239431773909
+],
+"d_main": 9,
+"brand": ""
+},
+{
+"osm": "node/13392660002",
+"campus": "lang",
+"name": "Xoài Coffee Èn Tea",
+"lat": 10.8800513,
+"lng": 106.7708242,
+"amenity": "cafe",
+"cuisine": "coffee_shop;japanese;vietnamese",
+"hn": "",
+"street": "131/41/4 Khu Phố 1, đường số 6",
+"opening_hours": "Mo-Su 09:00-22:00",
+"alley": true,
+"reasons": [
+"sát hẻm (service, 2 m), cách đường lớn 185 m"
+],
+"pricey": false,
+"main_road": "Đường số 8",
+"entry": [
+10.881528266471037,
+106.77161703140105
+],
+"d_main": 185,
+"brand": ""
+}
+]

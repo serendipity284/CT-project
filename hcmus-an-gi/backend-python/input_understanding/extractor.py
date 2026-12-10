@@ -1,4 +1,5 @@
 import os
+import time
 import re 
 from pathlib import Path
 
@@ -30,10 +31,10 @@ def extract_intent(message: str, previous: dict):
             "Không tìm thấy GEMINI_API_KEY trong file .env"
         )
 
-    configured_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+    configured_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     # Danh sách model thử nghiệm theo thứ tự ưu tiên
     candidate_models = [configured_model]
-    for m in ("gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
+    for m in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
         if m not in candidate_models:
             candidate_models.append(m)
 
@@ -58,17 +59,28 @@ Phân tích tin nhắn tiếng Việt (kể cả tiếng lóng, viết tắt) v�
 - place_name: chép tên riêng của quán. Phân biệt "tìm quán bán bánh mì que" (chỉ có món) với "tìm quán Cô Ba" (chỉ có tên quán).
 - "Tìm bánh mì que ở quán Cô Ba dưới 30k" -> food_name = "bánh mì que", place_name = "Cô Ba".
 - Nếu chỉ gửi "bánh mì que", food_name = "bánh mì que". Nếu không nhắc tên ở lượt này, trường tương ứng là null.
+- food_name KHÔNG chứa trợ từ / lời đệm / điều kiện: "cho tôi cơm tấm đi" -> "cơm tấm"; "thèm bánh mì quá" -> "bánh mì";
+  "tìm quán bún chả nào ngon" -> "bún chả"; "đi bộ tới quán phở" -> "phở"; "thôi ăn chay đi" -> null (preference=chay).
+- Món dị ứng / kiêng không phải food_name: "dị ứng tôm, muốn ăn bún" -> food_name="bún", allergies=["tôm"].
+- Giữ ĐÚNG chữ và dấu người dùng gõ, không đổi sang món na ná: "phở" ≠ "phô mai", "cơm" ≠ "cốm", "gà" ≠ "ga tô",
+  "bò" ≠ "bò bía" ≠ "bơ", "chả" ≠ "cháo", "bánh canh" ≠ "bánh căn", "lẩu" ≠ "lâu", "mì" ≠ "bánh mì".
+  Gõ không dấu ("com ga", "pho bo") thì chép nguyên không dấu.
 
-**preference**: Nhận diện sở thích ăn uống hoặc chế độ ăn nếu có:
-   - "cay": cay, nhiều cay, ăn cay
-   - "khong_cay": không cay, ít cay, bớt cay
+**preference**: CHỈ điền khi TIN NHẮN HIỆN TẠI nhắc tới (không chép lại từ ngữ cảnh cũ; không nhắc -> null):
+   - "cay": cay, nhiều cay, ăn cay, "mì cay" (vừa là tên món vừa là cay)
+   - "khong_cay": không cay
+   - "it_cay": ít cay, bớt cay
    - "chay": thuần chay, ăn chay, đồ chay, quán chay
    - "man": ăn mặn, đồ mặn, món mặn, không ăn chay
    - "thanh_dam": thanh đạm, ít dầu mỡ, nhẹ nhàng
+- TỪ NA NÁ KHÔNG PHẢI SỞ THÍCH: "cây" (cây số, 2 cây, cây xăng, cây kem) ≠ "cay"; "cháy" (cơm cháy) ≠ "chay";
+  "mặn" khi chê vị ("hơi mặn", "đừng mặn quá") ≠ chế độ "man".
 - LƯU Ý QUAN TRỌNG: Các từ chỉ chế độ ăn như "ăn mặn", "món mặn", "đồ mặn", "ăn chay", "món chay", "đồ chay" chỉ điền vào `preference` ("man" hoặc "chay"), TUYỆT ĐỐI để `food_name = null`.
 ## TRÍCH XUẤT CƠ SỞ (campus)
 - "q5": Cơ sở Quận 5 / Nguyễn Văn Cừ / NVC
-- "lang": Làng Đại học / Linh Trung / Thủ Đức
+- "lang": Làng Đại học / Linh Trung / Thủ Đức / làng ĐH / LĐH
+- Viết tắt: "cs1", "cơ sở 1", "campus 1" = q5; "cs2", "cơ sở 2" = lang.
+- Quận khác ("quận 10", "q15", "quận 50", "quận 1") KHÔNG phải q5 -> campus null.
 
 Chỉ trích xuất thay đổi trong tin nhắn hiện tại cho budget và radius_m.
 Nếu người dùng yêu cầu bỏ giới hạn, đặt budget_unlimited hoặc radius_unlimited = true
@@ -85,10 +97,23 @@ Luôn trả về số nguyên VND:
 - "35 nghìn" = 35000, "35 ngàn" = 35000
 - "0.5 triệu" = 500000, "1 triệu" = 1000000, "1.5tr" = 1500000
 - "200000" = 200000
+- Tiếng lóng: "1 xị" = 100000, "nửa xị" = 50000, "1 xị rưỡi" = 150000, "2 chục" = 20000, "chục ngàn" = 10000,
+  "1 lít" = 100000, "1 củ" = 1000000.
+- Số vô lý (0đ, âm) -> null. "từ 50k đến 30k" (đảo ngược) -> budget_min=30000, budget=50000.
+- Đi nhóm: "đi 3 người 150k", "nhóm 4 người tầm 200k" -> group_size=3/4 và budget là TỔNG tiền như người dùng nói
+  (backend tự chia theo đầu người). "mỗi người 40k", "40k/người" -> group_size=null, budget=40000.
 CHÚ Ý: Nếu người dùng không nhắc ngân sách, để null (giữ giới hạn người dùng đã đặt, nếu chưa có thì không giới hạn).
 
 ## TRÍCH XUẤT BÁN KÍNH (radius_m)
-- "500m" = 500, "1km" = 1000, "3km" = 3000
+- "500m" = 500, "1km" = 1000, "3km" = 3000, "1.5km" = 1500
+- Tiếng lóng: "nửa cây số" / "nửa cây" = 500, "1 cây số" = 1000, "2 cây" = 2000, "cây rưỡi" = 1500.
+- "gần thôi", "gần gần", "gần đây thôi", "đi bộ được", "không muốn đi xa" (không kèm số) = 500. "0m" hoặc số vô lý -> null.
+- "gần trường", "gần trường quận 5", "gần nvc", "gần cs1/cs2", "gần làng đại học", "gần KTX" CHỈ cho biết cơ sở/khu vực
+  (điền campus), KHÔNG phải bán kính -> radius_m = null. Chỉ khi có thêm từ nhấn mạnh như "gần trường thôi",
+  "sát trường", "ngay cổng trường" mới = 500.
+  Ví dụ: "cơm gà dưới 40k gần trường quận 5" -> campus=q5, radius_m=null. "trà sữa gần nvc" -> campus=q5, radius_m=null.
+  "phở gần trường thôi" -> radius_m=500.
+- distance_mode: "đi bộ", "đường đi bộ" -> "walking"; "đường chim bay" -> "radius"; không nhắc -> null.
 CHÚ Ý: Nếu người dùng không nhắc khoảng cách, để null (giữ giới hạn người dùng đã đặt, nếu chưa có thì không giới hạn).
 
 ## NHẬN DIỆN CẢM XÚC (emotion)
@@ -125,8 +150,14 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
 {message}
 """
 
-    last_err = None
-    for model_name in candidate_models:
+    errors = []
+    # Mỗi model thử tối đa 2 lần; lần 2 chỉ khi lỗi tạm thời (503 quá tải / 429 vượt nhịp)
+    attempts = [(m, n) for m in candidate_models for n in (1, 2)]
+    for model_name, attempt in attempts:
+        if attempt == 2:
+            if not errors or not re.search(r"\b(?:503|429)\b", errors[-1]):
+                continue
+            time.sleep(1.5)
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -145,10 +176,17 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
                 parsed_min, parsed_max = parse_budget_bounds(
                     remove_accents(budget_text).casefold()
                 )
-                if parsed_min is not None or parsed_max is not None:
+                # Gemini là nguồn chính; regex chỉ bổ sung khi Gemini bỏ trống ngân sách
+                gemini_has_budget = extracted.budget is not None or extracted.budget_min is not None or extracted.budget_unlimited
+                if not gemini_has_budget and (parsed_min is not None or parsed_max is not None):
                     extracted.budget_min = parsed_min
                     extracted.budget = parsed_max
                     extracted.budget_unlimited = False
+
+                # Gemini đôi khi vẫn coi "gần trường / gần nvc" là bán kính 500m (không ổn định giữa các lần gọi).
+                # Câu chỉ nêu cơ sở, không có số khoảng cách và không có từ nhấn mạnh -> bỏ bán kính đó.
+                if extracted.radius_m == 500 and _near_campus_only(message):
+                    extracted.radius_m = None
 
                 # Gộp thêm dị ứng bắt được bằng regex
                 merged_allergies = list(extracted.allergies or [])
@@ -186,14 +224,27 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
                      extracted.food_name = None
                 return extracted
         except Exception as e:
-            last_err = e
+            errors.append(f"{model_name}: {str(e)[:160]}")
             continue
 
-    raise ValueError(f"Tất cả các model Gemini đều thất bại: {last_err}")
+    raise ValueError("Tất cả các model Gemini đều thất bại: " + " | ".join(errors))
+
+_NEAR_CAMPUS = re.compile(
+    r"(?<!\w)gan\s+(?:truong|nvc|nguyen van cu|cs\s*[12]|co so|lang dai hoc|lang dh|ldh|ktx|ki tuc|ky tuc)(?!\w)")
+_NEAR_EMPHASIS = re.compile(
+    r"(?<!\w)(?:thoi|thui|sat|ngay cong|di bo duoc|(?:khong|ko) muon di xa|gan gan|gan day)(?!\w)"
+    r"|\d+(?:[.,]\d+)?\s*(?:m|km|met|cay)(?!\w)")
+
+
+def _near_campus_only(text: str) -> bool:
+    """'gần trường quận 5' -> True (chỉ nêu cơ sở). 'gần trường thôi', 'trong 500m gần trường' -> False."""
+    low = remove_accents(text).casefold()
+    return bool(_NEAR_CAMPUS.search(low)) and not _NEAR_EMPHASIS.search(low)
+
 
 _ALLERGY_PATTERNS = [
     r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
-    r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+    r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
     r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
     r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
 ]

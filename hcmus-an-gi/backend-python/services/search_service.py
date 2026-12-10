@@ -126,6 +126,7 @@ def run_search(
     max_radius_m: Optional[float] = None,
     top_k: int = 50,
     diet_preference: Optional[str] = None,
+    distance_lookup: Optional[dict[int, float]] = None,
 ) -> tuple[list[PlaceCandidate], dict]:
     """
     Chạy full pipeline và trả về (danh sách đã rank, relaxation info).
@@ -144,6 +145,7 @@ def run_search(
         max_radius_m=max_radius_m,
         top_k=top_k,
         diet_preference=diet_preference,
+        distance_lookup=distance_lookup,
     )
 
     relaxation = None
@@ -160,6 +162,7 @@ def run_search(
             max_radius_m=max_radius_m * 1.2,
             top_k=top_k,
             diet_preference=diet_preference,
+            distance_lookup=distance_lookup,
         )
 
     return ranked, relaxation or {}

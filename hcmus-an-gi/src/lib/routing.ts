@@ -23,10 +23,14 @@ export async function fetchWalkingRoute(
     const data = await res.json();
     const route = data?.routes?.[0];
     if (!route?.geometry?.coordinates?.length) return null;
+    // Cộng đoạn "snap" 2 đầu (từ quán/cổng tới đường đi bộ gần nhất) và nối hình vẽ chạm tới điểm thật,
+    // để khớp quãng đi bộ của danh sách quán (lib/walking.ts, backend services/walking.py).
+    const snap = (data.waypoints ?? []).reduce((s: number, w: { distance?: number }) => s + (w.distance ?? 0), 0);
+    const distanceM = Math.round(route.distance + snap);
     return {
-      coordinates: route.geometry.coordinates as [number, number][],
-      distanceM: route.distance,
-      durationSec: Math.round(route.duration),
+      coordinates: [[fromLng, fromLat], ...(route.geometry.coordinates as [number, number][]), [toLng, toLat]],
+      distanceM,
+      durationSec: Math.round(distanceM / (80 / 60)),
     };
   } catch {
     return null;

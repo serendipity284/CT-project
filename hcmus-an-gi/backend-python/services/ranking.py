@@ -11,6 +11,7 @@ from datetime import datetime, time
 from typing import Any, Optional
 import re
 from services.ingredient_names import canonical_allergen_list, canonical_ingredient
+from services.dish_match import any_dish_matches, dish_matches
 
 import unicodedata
 # ------------------------------------------------------------
@@ -107,6 +108,16 @@ class PlaceCandidate:
 # ------------------------------------------------------------
 # Utility functions
 # ------------------------------------------------------------
+
+def _distance(place: "PlaceCandidate", user_lat: float, user_lng: float,
+              lookup: Optional[dict[int, float]]) -> float:
+    """Quãng đi bộ đã tính sẵn nếu có; không thì đường chim bay tới cổng hẻm/quán."""
+    if lookup and place.place_id in lookup:
+        return float(lookup[place.place_id])
+    tlat = place.alley_entrance_lat if place.alley_entrance_lat is not None else place.lat
+    tlng = place.alley_entrance_lng if place.alley_entrance_lng is not None else place.lng
+    return haversine(user_lat, user_lng, tlat, tlng)
+
 
 def haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Khoảng cách đường chim bay (mét)."""
@@ -250,6 +261,7 @@ def hard_filter(
     max_radius_m: Optional[float] = None,
     preference: Optional[str] = None,
     now: Optional[datetime] = None,
+    distance_lookup: Optional[dict[int, float]] = None,
 ) -> list[PlaceCandidate]:
     result: list[PlaceCandidate] = []
     req_norm = _norm_text(required_dish or "")
@@ -282,9 +294,7 @@ def hard_filter(
 
         # 0B. Tính khoảng cách và lọc theo bán kính (nếu có giới hạn)
         if user_lat is not None and user_lng is not None:
-            tlat = place.alley_entrance_lat if place.alley_entrance_lat is not None else place.lat
-            tlng = place.alley_entrance_lng if place.alley_entrance_lng is not None else place.lng
-            place.distance_m = haversine(user_lat, user_lng, tlat, tlng)
+            place.distance_m = _distance(place, user_lat, user_lng, distance_lookup)
             if max_radius_m is not None and place.distance_m > max_radius_m:
                 continue
 
@@ -296,7 +306,7 @@ def hard_filter(
 
         # 2. Quán chưa có thực đơn chi tiết -> fallback theo thông tin tổng quan của quán
         if not place.matched_dishes:
-            if req_norm and req_norm not in _norm_text(place.name) and req_norm not in _norm_text(place.cuisine):
+            if req_norm and not any_dish_matches(required_dish, [place.name, place.cuisine]):
                 continue
             if min_price is not None and place.price_max > 0 and place.price_max < min_price:
                 continue
@@ -348,7 +358,7 @@ def hard_filter(
         # 3. Lọc theo tên món & khoảng giá [min_price, max_price] trên tập món an toàn
         valid_dishes: list[DishCandidate] = []
         for dish in allergy_safe_dishes:
-            if req_norm and req_norm not in _norm_text(dish.dish_name):
+            if req_norm and not dish_matches(required_dish, dish.dish_name):
                 continue
             if min_price is not None or max_price is not None:
                 if dish.price <= 0:
@@ -378,6 +388,7 @@ def compute_soft_scores(
     user_lat: float,
     user_lng: float,
     max_radius_m: Optional[float] = 2000.0,
+    distance_lookup: Optional[dict[int, float]] = None,
 ) -> list[PlaceCandidate]:
     """
     Personalized Soft Ranking:
@@ -398,9 +409,7 @@ def compute_soft_scores(
             avg_price = (p.price_min + p.price_max) / 2
         prices.append(avg_price)
 
-        tlat = p.alley_entrance_lat if p.alley_entrance_lat is not None else p.lat
-        tlng = p.alley_entrance_lng if p.alley_entrance_lng is not None else p.lng
-        dist = haversine(user_lat, user_lng, tlat, tlng)
+        dist = _distance(p, user_lat, user_lng, distance_lookup)
         p.distance_m = dist
         distances.append(dist)
 
@@ -448,9 +457,11 @@ def rank_places(
     top_k: int = 50,
     diet_preference: Optional[str] = None,
     now: Optional[datetime] = None,
+    distance_lookup: Optional[dict[int, float]] = None,
 ) -> list[PlaceCandidate]:
     """
     Full pipeline: Hard Filter -> Soft Ranking -> Top-K
+    distance_lookup: place_id -> quãng ĐI BỘ (m). Thiếu quán nào thì quán đó dùng đường chim bay.
     """
     filtered = hard_filter(
         candidates=candidates,
@@ -464,6 +475,7 @@ def rank_places(
         max_radius_m=max_radius_m,
         preference=diet_preference,
         now=now,
+        distance_lookup=distance_lookup,
     )
     scored = compute_soft_scores(
         places=filtered,
@@ -471,6 +483,7 @@ def rank_places(
         user_lat=user_lat,
         user_lng=user_lng,
         max_radius_m=max_radius_m,
+        distance_lookup=distance_lookup,
     )
     return scored[:top_k]
 

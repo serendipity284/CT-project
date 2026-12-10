@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { CampusMap } from "./CampusMap";
-import { CAMPUSES, walkMinutes, type CampusId } from "../lib/campuses";
+import { CAMPUSES, gateById, walkMinutes, type CampusId } from "../lib/campuses";
+import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
@@ -22,7 +23,7 @@ export type PlaceMode = "detail" | "route";
 
 type Props = {
   mode: PlaceMode;
-  place: Place & { meters: number };
+  place: Place & { meters: number; distanceKind?: "walking" | "straight"; gateId?: string | null };
   campus: CampusId;
   rating?: { avg: number; count: number };
   reviews: Review[];
@@ -164,7 +165,11 @@ export function PlacePage({
           <div className="hx-page-body">
             <p className="hx-page-sub">
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
-              <span>Cách {origin.short} {place.meters} m · {walkMinutes(place.meters)} phút đi bộ</span>
+              <span>
+                {place.distanceKind === "walking"
+                  ? <>Cách {gateById(place.gateId)?.name ?? `cổng ${origin.short}`} {distanceLabel(place.meters, "walking")} · {walkMinutes(place.meters)} phút</>
+                  : <>Cách {origin.short} {distanceLabel(place.meters, place.distanceKind)}</>}
+              </span>
                       </p>
             {info}
             <h3 className="hx-page-h3">Đánh giá</h3>
@@ -183,12 +188,23 @@ export function PlacePage({
         ) : (
           <div className="hx-page-body hx-route-body">
             <p className="hx-page-sub">
-              {route.loading && <span>Đang tính đường đi bộ…</span>}
-              {!route.loading && route.meta && (
+              {/* Có backend: dùng tổng quãng (cổng gần nhất -> cổng hẻm -> trong hẻm -> quán), khớp danh sách quán */}
+              {alley?.total_distance_m ? (
                 <span>
-                  Đi bộ khoảng <strong>{route.meta.distanceM} m</strong> ·{" "}
-                  <strong>{walkMinutesFromMeters(route.meta.distanceM)} phút</strong>
+                  {alley.distance_kind === "straight" ? "≈ " : ""}Đi bộ khoảng <strong>{Math.round(alley.total_distance_m)} m</strong> ·{" "}
+                  <strong>{walkMinutesFromMeters(alley.total_distance_m)} phút</strong>
+                  {alley.start_label ? <> · từ {alley.start_label}</> : null}
                 </span>
+              ) : (
+                <>
+                  {route.loading && <span>Đang tính đường đi bộ…</span>}
+                  {!route.loading && route.meta && (
+                    <span>
+                      Đi bộ khoảng <strong>{route.meta.distanceM} m</strong> ·{" "}
+                      <strong>{walkMinutesFromMeters(route.meta.distanceM)} phút</strong>
+                    </span>
+                  )}
+                </>
               )}
               {route.error && <span className="hx-muted">{route.error}</span>}
             </p>

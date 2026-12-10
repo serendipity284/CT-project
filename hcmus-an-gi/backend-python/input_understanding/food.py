@@ -78,13 +78,19 @@ def extract_search_keywords(food_name: Optional[str], slug: Optional[str] = None
 
 # Match boundaries on the original text so names retain accents and punctuation.
 _BOUNDARY = re.compile(
-    r"[,;!?]|\s+(?:ở|tại|gần|gan|(?:từ|tu|trên|tren|tối thiểu|toi thieu|tối đa|toi da|ít nhất|it nhat)\s+(?=\d)|dưới|duoi|trong bán kính|ngân sách|ngan sach|"
-    r"cho (?:tôi|mình)|giúp tôi|được không|được ko|quanh|ngon ở|giá|gia|không cay|khong cay|nhé|nha|giúp mình|quận\s+\d+|q\d+)\b"
+    r"[,;!?]|\s+(?:ở|tại|gần|gan|(?:từ|tu|trên|tren|trong|tối thiểu|toi thieu|tối đa|toi da|ít nhất|it nhat)\s+(?=\d)|dưới|duoi|trong bán kính|ngân sách|ngan sach|"
+    r"cho (?:tôi|mình)|giúp tôi|được không|được ko|quanh|ngon ở|giá|gia|không cay|khong cay|nhé|nha|giúp mình|quận\s+\d+|q\d+|"
+    # mệnh đề phụ / dị ứng: "bánh canh mà mình dị ứng cua", "phở nhưng không hành" -> chỉ giữ tên món
+    r"mà|nhưng|nhung|vì|bởi vì|tại vì|nếu|trừ|ngoại trừ|(?:bị\s+)?dị\s*ứng|(?:bi\s+)?di\s*ung|kiêng|kieng|"
+    r"không có|khong co|không ăn|khong an|ko ăn|ko an)\b"
+    # trợ từ cuối câu: "cơm tấm đi", "phở thôi", "bún nhen" (không cắt "đi bộ")
+    r"|\s+(?:đi|di|thôi|thoi|nhen|nghen|nhá|ha|quá|qua|lắm|lam)(?=\s*(?:$|[,.!?]))"
+    r"|\s+(?:nào|nao)(?=\s*(?:$|[,.!?]|ngon|rẻ|re|gần|gan|ok|được|duoc))"
     r"|\s+(?:(?:tầm|khoảng|tam|khoang)\s+)?\d+(?:[.,]\d+)?\s*(?:k|đ|nghìn|ngàn|km|m)\b", re.I
 )
 _VENUE = re.compile(r"\b(?:(ở|tại|o|tai)\s+)?(quán|quan|tiệm|tiem|nhà hàng|nha hang)\s+", re.I)
 _FOOD = re.compile(
-    r"\b(?:muốn ăn|muon an|ăn|an|thèm|them|đổi sang|doi sang|gợi ý món|goi y mon|"
+    r"\b(?:muốn ăn|muon an|cho (?:tôi|toi|mình|minh|em|tui)(?: (?:ăn|an|món|mon|xin))?|ăn|an|thèm|them|đổi sang|doi sang|gợi ý món|goi y mon|"
     r"tìm|tim|bán|ban)\s+(?:(?:quán|quan|món|mon)\s+)?(?:(?:bán|ban)\s+)?", re.I
 )
 
@@ -128,7 +134,7 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
     preference = None
     if "không cay" in lower or "khong cay" in lower:
         preference = "khong_cay"
-    elif "cay" in lower:
+    elif re.search(r"(?<!\w)cay(?!\w)", lower) and not re.search(r"(?<!\w)cay\s+so(?!\w)", lower):
         preference = "cay"
     elif re.search(r"\b(?:an\s+chay|do\s+chay|mon\s+chay|quan\s+chay|thuan\s+chay|chay)\b", normalized):
         preference = "chay"
@@ -151,6 +157,11 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
 
     cue = _FOOD.search(text)
     food_name = _name(text[cue.end():]) if cue else None
+    if not cue and not place_name:
+        # "quán cơm gà nào ngon" / "quan com ga nao re" -> món là phần giữa "quán" và "nào/ngon/rẻ"
+        m = re.search(r"\b(?:quán|quan|tiệm|tiem)\s+(.+?)\s+(?:nào|nao|ngon|rẻ|re|gần|gan|ở|o)\b", text, re.I)
+        if m and not re.match(r"(?:ăn|an|gì|gi|nào|nao)\b", m[1], re.I):
+            food_name = m[1].strip()
     if not cue:
         # Accept short standalone names, but exclude conversational and filter updates.
         generic = re.search(
@@ -159,6 +170,9 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
         )
         if not generic and text[:1].isalpha() and not text.rstrip().endswith("?"):
             food_name = _name(text)
+    if food_name:
+        food_name = re.sub(r"^(?:(?:tới|đến|ra|toi|den)\s+)?(?:quán|quan|tiệm|tiem)\s+(?!(?:gì|gi|nào|nao|ăn|an)\b)",
+                           "", food_name, flags=re.I) or None
     if food_name and re.match(
         r"^(?:gì|gi|quán|quan|trong bán kính|trường|ở đâu|ngon|gần đây|chỗ ăn)\b", food_name, re.I
     ):

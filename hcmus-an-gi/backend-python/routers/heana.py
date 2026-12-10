@@ -40,6 +40,14 @@ from services.alley_routing import (
     load_graph_from_rows,
 )
 from services.ingredient_names import canonical_allergen_list
+from services.walking import (
+    campus_distances,
+    gate_by_id,
+    haversine as _haversine,
+    is_campus_origin,
+    origin_distances,
+    walking_route,
+)
 router = APIRouter(tags=["HEANA"])
 
 # ------------------------------------------------------------
@@ -271,6 +279,18 @@ def search_places(
     place_ids = [p["id"] for p in place_rows]
     dish_rows = fetch_dishes(place_ids)
 
+    # Quãng ĐI BỘ thật (cổng gần nhất hoặc GPS). Lỗi định tuyến -> ranking tự dùng đường chim bay.
+    distance_lookup: dict[int, float] = {}
+    if body.campus and place_rows:
+        conn = get_db_connection()
+        try:
+            walk = origin_distances(conn, body.campus, body.user_lat, body.user_lng, place_rows)
+            distance_lookup = {pid: v["meters"] for pid, v in walk.items()}
+        except Exception as exc:
+            print(f"[WALK] {type(exc).__name__}: {exc}")
+        finally:
+            conn.close()
+
     ranked, relaxation = run_search(
         place_rows=place_rows,
         dish_rows=dish_rows,
@@ -284,6 +304,7 @@ def search_places(
         max_radius_m=float(body.radius_m) if body.radius_m is not None else None,
         top_k=len(place_rows) if body.all_candidates else 50,
         diet_preference=body.preference,
+        distance_lookup=distance_lookup or None,
     )
 
     return SearchResponse(
@@ -337,51 +358,86 @@ def get_directions(body: DirectionsRequest):
             for s in alley_result.steps
         ]
 
+    # Điểm xuất phát: toạ độ gửi lên là cổng trường -> chọn cổng GẦN NHẤT theo quãng đi bộ
+    campus = place.get("campus")
+    start_lat, start_lng, start_label = body.user_lat, body.user_lng, "Vị trí của bạn"
+    walk_info: Optional[dict] = None
+    conn = get_db_connection()
+    try:
+        if campus and is_campus_origin(campus, body.user_lat, body.user_lng):
+            walk_info = campus_distances(conn, campus, [place]).get(body.place_id)
+            gate = gate_by_id(walk_info["gate"]) if walk_info else None
+            if gate:
+                start_lat, start_lng, start_label = gate["lat"], gate["lng"], gate["name"]
+        elif campus:
+            walk_info = origin_distances(conn, campus, body.user_lat, body.user_lng, [place]).get(body.place_id)
+    except Exception as exc:
+        print(f"[WALK] {type(exc).__name__}: {exc}")
+    finally:
+        conn.close()
+
+    # Cổng hẻm bị services/walking loại (cách đường đi bộ > 25 m) -> đi thẳng tới quán
+    alley_ok = has_alley and (walk_info is None or walk_info.get("via_alley") or walk_info.get("kind") != "walking")
+
     # Đích chặng 1: cổng hẻm của tuyến tốt nhất; không có thì cổng lưu trong places; không có nữa thì quán
-    if has_alley and alley_result.entrance_node:
+    if alley_ok and alley_result.entrance_node:
         target_lat = alley_result.entrance_node.lat
         target_lng = alley_result.entrance_node.lng
+    elif has_alley:
+        target_lat, target_lng = float(place["lat"]), float(place["lng"])
     else:
         target_lat = float(place.get("alley_entrance_lat") or place["lat"])
         target_lng = float(place.get("alley_entrance_lng") or place["lng"])
 
-    import urllib.request
-
+    # Profile đi bộ (FOSSGIS). Server router.project-osrm.org cũ chỉ có profile ô tô.
     stage1_poly: list = []
     stage1_dist = 0.0
     stage1_dur = 0.0
-    try:
-        url = (
-            f"https://router.project-osrm.org/route/v1/walking/"
-            f"{body.user_lng},{body.user_lat};{target_lng},{target_lat}"
-            f"?overview=full&geometries=geojson"
-        )
-        req = urllib.request.Request(url, headers={"User-Agent": "heana/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode())
-        route = (data.get("routes") or [None])[0]
-        if route:
-            stage1_poly = route["geometry"]["coordinates"]
-            stage1_dist = route["distance"]
-            stage1_dur = route["distance"] / 1.33
-    except Exception:
-        pass
+    route = walking_route(start_lat, start_lng, target_lat, target_lng)
+    kind = "walking"
+    if route:
+        stage1_poly = route["coordinates"]
+        stage1_dist = route["distance_m"]
+        stage1_dur = route["duration_sec"]
+    else:
+        kind = "straight"
+        stage1_poly = [[start_lng, start_lat], [target_lng, target_lat]]
+        stage1_dist = _haversine(start_lat, start_lng, target_lat, target_lng)
+        stage1_dur = stage1_dist / 1.33
 
     msg = ""
     if not has_alley:
         msg = alley_result.message or "Quán chưa có dữ liệu dẫn đường trong hẻm."
         msg += " Chỉ hiển thị đường đến vị trí quán."
-    elif not stage1_poly:
-        msg = "Không lấy được đường GPS. Vẫn có hướng dẫn từng bước trong hẻm."
+    elif not alley_ok:
+        msg = "Toạ độ cổng hẻm của quán có vẻ bị lệch so với bản đồ, đang chỉ đường thẳng tới quán."
+    if kind == "straight":
+        msg = (msg + " " if msg else "") + "Không lấy được đường đi bộ, đang hiện đường chim bay."
+    if not alley_ok:
+        stage2_steps, stage2_total = [], 0.0
+    # Đích chặng 1 là cổng hẻm lưu trong places (không có đồ thị hẻm): đi nốt đoạn cổng hẻm -> quán
+    tail_m = 0.0
+    if not (alley_ok and has_alley):
+        p_lat, p_lng = float(place["lat"]), float(place["lng"])
+        tail_m = _haversine(target_lat, target_lng, p_lat, p_lng)
+        if tail_m > 3:
+            stage1_poly = [*stage1_poly, [p_lng, p_lat]]
+        else:
+            tail_m = 0.0
 
     return DirectionsResponse(
         place_id=body.place_id,
         place_name=place["name"],
-        stage1_distance_m=round(stage1_dist),
-        stage1_duration_sec=round(stage1_dur),
+        stage1_distance_m=round(stage1_dist + tail_m),
+        stage1_duration_sec=round(stage1_dur + tail_m / 1.33),
         stage1_polyline=stage1_poly,
         stage2=stage2_steps,
         stage2_total_m=round(stage2_total),
-        has_alley_data=has_alley,
+        has_alley_data=has_alley and alley_ok,
         message=msg,
+        start_label=start_label,
+        start_lat=start_lat,
+        start_lng=start_lng,
+        total_distance_m=round(stage1_dist + tail_m + stage2_total),
+        distance_kind=kind,
     )

@@ -45,12 +45,16 @@ export function AlleyDirections({ placeId, origin, onResult, onNoData }: Props) 
 
   return (
     <section className="alley-dir">
-      <h4 className="alley-h">Từ {origin.source === 'gps' ? 'vị trí của bạn' : origin.label} đến cổng hẻm</h4>
+      <h4 className="alley-h">
+        Từ {data.start_label || (origin.source === 'gps' ? 'vị trí của bạn' : origin.label)}{' '}
+        {data.has_alley_data ? 'đến cổng hẻm' : 'đến quán'}
+      </h4>
       <p>
         {data.stage1_polyline.length
-          ? `${data.stage1_distance_m} m · khoảng ${walkMinutesFromMeters(data.stage1_distance_m)} phút đi bộ`
-          : 'Chưa vẽ được đường đến cổng hẻm.'}
+          ? `${data.distance_kind === 'straight' ? '≈' : ''}${data.stage1_distance_m} m · khoảng ${walkMinutesFromMeters(data.stage1_distance_m)} phút đi bộ${data.distance_kind === 'straight' ? ' (chim bay)' : ''}`
+          : 'Chưa vẽ được đường.'}
       </p>
+      {data.message && <p className="alley-note">{data.message}</p>}
       <h4 className="alley-h">
         Trong hẻm{data.has_alley_data ? ` (${Math.round(data.stage2_total_m)} m)` : ""}
       </h4>

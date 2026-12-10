@@ -12,6 +12,9 @@ export type Directions = {
   stage1_polyline: [number, number][]; // [lng, lat]
   stage2: RouteStep[]; stage2_total_m: number;
   has_alley_data: boolean; message: string;
+  /** Điểm xuất phát thực tế (cổng trường gần nhất hoặc vị trí GPS) */
+  start_label?: string; start_lat?: number | null; start_lng?: number | null;
+  total_distance_m?: number; distance_kind?: "walking" | "straight";
 };
 export type Entrance = { id: number; name: string; lat: number; lng: number; campus: string };
 

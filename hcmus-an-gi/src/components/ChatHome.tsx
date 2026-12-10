@@ -2,11 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList } from "lucide-react";
 import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
+import { distanceLabel } from "../lib/walking";
 import { AccountMenu } from "./AccountMenu";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
-type ResultPlace = Place & { meters: number; matchedDish?: string; allergyWarning?: string | null };
+type ResultPlace = Place & {
+  meters: number;
+  distanceKind?: "walking" | "straight";
+  matchedDish?: string;
+  allergyWarning?: string | null;
+};
 
 type Props = {
   onNewChat: () => void;
@@ -227,7 +233,9 @@ export function ChatHome({
                                   <span className="hx-rate">
                                     {r ? r.avg.toFixed(1) : "—"} <Star />
                                   </span>
-                                  <span>{p.meters} m</span>
+                                  <span title={p.distanceKind === "walking" ? "Quãng đi bộ thật từ cổng trường gần nhất" : "Đường chim bay (chưa tính được đường đi bộ)"}>
+                                    {distanceLabel(p.meters, p.distanceKind)}
+                                  </span>
                                 </div>
                               </div>
                               <PlaceThumb url={p.image_url} alt={p.name} />

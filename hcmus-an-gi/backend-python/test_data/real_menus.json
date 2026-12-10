@@ -1,0 +1,18 @@
+{
+  "_huong_dan": "Thêm thực đơn thật vào 'menus', khoá = source_ref trong MENU_GIA_LAP.md. Mỗi món: name, price (đồng), ingredients (danh sách, dùng cho lọc dị ứng/chay). Rồi chạy: PYTHONUTF8=1 .venv/Scripts/python test_data/sync_places.py",
+  "vi_du": {
+    "node/123456789": [
+      {
+        "name": "Bún bò Huế",
+        "price": 40000,
+        "ingredients": [
+          "bún",
+          "thịt bò",
+          "giò heo",
+          "mắm ruốc"
+        ]
+      }
+    ]
+  },
+  "menus": {}
+}

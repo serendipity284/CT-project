@@ -477,9 +477,10 @@ def test_translated_regex_uses_original_names_and_amounts():
     with patch.dict("app._catalog_names", {"q5": ("phở",)}), \
          patch("app.extract_intent", side_effect=RuntimeError("offline")) as model, \
          patch("input_understanding.translation._translate") as translator:
-        translator.return_value = SimpleNamespace(src="en", text="Tìm ZXQ0QXZ ở ZXQ1QXZ ít nhất ZXQ2QXZ")
+        # _translate (Google Cloud Translation -> MyMemory) trả (ngôn ngữ nguồn, bản dịch)
+        translator.return_value = ("en", "Tìm ZXQ0QXZ ở ZXQ1QXZ ít nhất ZXQ2QXZ")
         data = client.post("/chat", json={"message": "Find phở near Q5 for at least 50k"}).json()
-        translator.assert_awaited_once_with("Find ZXQ0QXZ near ZXQ1QXZ for at least ZXQ2QXZ")
+        translator.assert_called_once_with("Find ZXQ0QXZ near ZXQ1QXZ for at least ZXQ2QXZ")
     model.assert_called_once()
     assert data["ready"] and data["campus"] == "q5" and data["food_name"] == "phở"
     assert data["budget_min"] == 50000 and data["budget"] is None
