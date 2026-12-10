@@ -29,7 +29,7 @@ function StarRow({ value }: { value: number }) {
       {[1, 2, 3, 4, 5].map((i) => (
         <svg key={i} viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 2l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 18l-6.4 3.6L7 14.5l-5.3-5 7.2-.9z"
-            fill={i <= n ? "#f2dc2c" : "#d9cfc4"} />
+            fill={i <= n ? "#e8b100" : "#cdbfb0"} />
         </svg>
       ))}
     </span>
@@ -290,7 +290,7 @@ export function PlacePage({
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}
             {reviews.slice(0, 10).map((r) => (
               <p key={r.id} className="hx-review-line">
-                <strong>{r.authorName}</strong> · {r.rating}/5
+                <strong>{r.authorName}</strong> · <StarRow value={r.rating} />
                 <ModerationBadge status={r.moderationStatus} /> — {r.body}
               </p>
             ))}
