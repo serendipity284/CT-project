@@ -57,19 +57,22 @@ class TestExtractSearchKeywords:
     """Kiểm tra tạo từ khóa truy vấn MySQL places."""
 
     def test_com_tam_keywords(self):
-        keywords = extract_search_keywords("Cơm tấm", "com_tam")
+        phrases, tokens = extract_search_keywords("Cơm tấm", "com_tam")
+        keywords = phrases + tokens
         assert "cơm tấm" in [k.lower() for k in keywords]
         assert "cơm" in [k.lower() for k in keywords]
         assert "tấm" in [k.lower() for k in keywords]
 
     def test_pho_bo_keywords(self):
-        keywords = extract_search_keywords("Phở bò", "pho_bo")
+        phrases, tokens = extract_search_keywords("Phở bò", "pho_bo")
+        keywords = phrases + tokens
         assert "phở bò" in [k.lower() for k in keywords]
         assert "phở" in [k.lower() for k in keywords]
 
     def test_new_dish_keywords(self):
         """Món mới bất kỳ vẫn trích xuất được từ khóa tìm kiếm."""
-        keywords = extract_search_keywords("Bánh mì chảo", "banh_mi_chao")
+        phrases, tokens = extract_search_keywords("Bánh mì chảo", "banh_mi_chao")
+        keywords = phrases + tokens
         assert "bánh mì chảo" in [k.lower() for k in keywords]
         assert "bánh" in [k.lower() for k in keywords]
 

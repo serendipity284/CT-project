@@ -1,4 +1,5 @@
 import type { ApiDish } from "./api";
+import { dishMatches } from "./dish-match";
 
 export function openAt(hours: string, minute: number): boolean {
   if (/24\s*\/\s*(?:7|24)/.test(hours)) return true;
@@ -16,8 +17,7 @@ function words(text: string) {
 }
 
 export function matchesDish(dish: ApiDish, names: string[], preference?: string, min?: number | null, max?: number | null) {
-  const name = words(dish.name);
-  if (names.length && !names.some(term => name.includes(words(term)))) return false;
+  if (names.length && !names.some(term => dishMatches(term, dish.name))) return false;
   if ((min != null || max != null) && (dish.price == null || dish.price <= 0 ||
       (min != null && dish.price < min) || (max != null && dish.price > max))) return false;
   const description = words([dish.name, dish.note, dish.category].filter(Boolean).join(" "));
@@ -29,10 +29,4 @@ export function matchesDish(dish: ApiDish, names: string[], preference?: string,
     case "thanh_dam": return / (?:thanh dam|it dau mo) /.test(description);
     default: return true;
   }
-}
-
-export function continuesSearch(text: string) {
-  const phrase = words(text).trim();
-  if (/\b(?:gan hon|re hon|mac hon|trong so do|trong danh sach)\b/.test(phrase)) return true;
-  return /^(?:gan hon|gan nhat|re hon|re nhat|mac nhat|dat nhat|doi|chuyen|con |chi |loc |sap xep|duoi |tren |tu \d|\d|trong |ban kinh|ngan sach|khong gioi han|bo gioi han|o |q5|quan 5|lang|mon thu|khong cay|it cay|mo cua)/.test(phrase);
 }

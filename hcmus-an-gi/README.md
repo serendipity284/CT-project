@@ -1,5 +1,7 @@
 # HCMUS Ăn Gì
 
+> **Cài từ đầu (máy mới, có đủ database 142 quán): xem [SETUP_TU_DAU.md](SETUP_TU_DAU.md).**
+
 Web tìm quán ăn quanh 2 cơ sở HCMUS (Quận 5 & Làng Đại học): lọc ngân sách + khoảng cách, bản đồ nghiêng 3D, trợ lý chat hỏi lại khi thiếu thông tin, đăng nhập, lưu quán, lịch sử tìm, đánh giá.
 
 ## Stack demo (preview đã dựng)

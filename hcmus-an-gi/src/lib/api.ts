@@ -17,6 +17,25 @@ function authHeaders(): HeadersInit {
     : { "Content-Type": "application/json" };
 }
 
+/** Lỗi API giữ nguyên status + detail (vd detail.code = "needs_pin" khi cần ghim vị trí quán). */
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+  constructor(message: string, status: number, detail: unknown) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export type GeocodeResult =
+  | { found: false }
+  | { found: true; lat: number; lng: number; precision: "house" | "street" | "area"; provider: string; label: string };
+
+export function geocodePreview(address: string, campus: string) {
+  return req<GeocodeResult>("/geocode", { method: "POST", body: JSON.stringify({ address, campus }) });
+}
+
 export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
@@ -24,13 +43,18 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let msg = res.statusText;
+    let detail: unknown = null;
     try {
       const j = await res.json();
-      msg = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) && j.detail[0]?.msg ? j.detail[0].msg : (j.message ?? JSON.stringify(j));
+      detail = j.detail;
+      msg = typeof j.detail === "string" ? j.detail
+        : Array.isArray(j.detail) && j.detail[0]?.msg ? j.detail[0].msg
+        : typeof j.detail?.message === "string" ? j.detail.message
+        : (j.message ?? JSON.stringify(j));
     } catch {
       /* ignore */
     }
-    throw new Error(typeof msg === "string" ? msg : "API lỗi");
+    throw new ApiError(typeof msg === "string" ? msg : "API lỗi", res.status, detail);
   }
   return res.json() as Promise<T>;
 }
@@ -107,6 +131,17 @@ export function getApiUser(): ApiUser | null {
     return raw ? (JSON.parse(raw) as ApiUser) : null;
   } catch {
     return null;
+  }
+}
+
+/** Thời điểm (ms) token hết hạn, đọc từ `exp` trong JWT. 0 = không có / token hỏng. */
+export function apiSessionExpiresAt(): number {
+  try {
+    const part = localStorage.getItem("hcmus_api_token")!.split(".")[1];
+    const { exp } = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof exp === "number" ? exp * 1000 : 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -240,7 +275,7 @@ export type ContributeBody = {
 };
 
 export async function contributePlace(body: ContributeBody) {
-  return req<{ ok: boolean; id: number; lat: number; lng: number; approx_location: boolean; location_source: "client" | "maps_link" | "address"; rate_limit?: unknown }>("/places/contribute", {
+  return req<{ ok: boolean; id: number; lat: number; lng: number; approx_location: boolean; location_source: string; rate_limit?: unknown }>("/places/contribute", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -289,7 +324,7 @@ export async function scanMenuImages(files: File[]): Promise<ScanResult> {
 }
 
 export async function contributeWithMenu(body: ContributeBody & { dishes: ScannedDish[] }) {
-  return req<{ ok: boolean; id: number; lat: number; lng: number; approx_location: boolean; location_source: "client" | "maps_link" | "address"; dishes_saved: number }>("/places/contribute-with-menu", {
+  return req<{ ok: boolean; id: number; lat: number; lng: number; approx_location: boolean; location_source: string; dishes_saved: number }>("/places/contribute-with-menu", {
     method: "POST",
     body: JSON.stringify(body),
   });

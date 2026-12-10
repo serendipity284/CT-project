@@ -43,7 +43,7 @@ def search_modifiers(message):
 
     for pref, pattern in [
         ("khong_cay", r"\b(?:khong|ko|k) cay\b"), ("it_cay", r"\b(?:it|bot) cay\b"),
-        ("cay", r"\bcay\b"), ("chay", r"\b(?:thuan )?chay\b"),
+        ("cay", r"\bcay\b(?! so\b)"), ("chay", r"\b(?:thuan )?chay\b"),
         ("thanh_dam", r"\b(?:thanh dam|it dau mo)\b"),
     ]:
         # Keep a dish name such as "mì cay" intact as well as setting the preference.
@@ -51,6 +51,9 @@ def search_modifiers(message):
         if pref == "chay" and not re.search(r"\bchay\b", text, re.I):
             continue
         if re.search(pattern, fold(text)):
+            # "cây xăng", "cây số" (có dấu) không phải vị cay
+            if "cay" in pref and not re.search(r"(?<!\w)cay(?!\w)", text.lower()):
+                continue
             fields["preference"] = pref
             if pref in ("khong_cay", "it_cay", "thanh_dam") or re.search(r"(?:mon|an) " + pattern, fold(text)):
                 remove(pattern)

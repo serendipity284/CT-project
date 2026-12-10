@@ -5,6 +5,15 @@ Chay: uvicorn app:app --reload --port 8000
 
 from __future__ import annotations
 
+import sys
+
+# Console Windows mặc định cp1252: print() có tiếng Việt làm request lỗi 500
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import httpx
 import unicodedata
 import math
@@ -49,6 +58,7 @@ load_dotenv(ENV_PATH, override=True)
 
 from auth_deps import current_user, verified_user
 from input_understanding.translation import translate_for_regex
+from input_understanding.slang import fallback_emotion, normalize_slang
 from input_understanding.search_modifiers import search_modifiers, ordinal_choice
 from input_understanding.schemas import ExtractedIntent
 from input_understanding.extractor import extract_intent
@@ -327,63 +337,150 @@ def update_me(body: NameIn, user: dict = Depends(current_user)):
 GEO_UA = "hcmus-an-gi/1.0 (student project)"
 
 
-def _nominatim(q: str):
-    url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
-        {
-            "format": "jsonv2",
-            "limit": 1,
-            "countrycodes": "vn",
-            "q": q,
-            "viewbox": "106.3,11.2,107.1,10.3",
-            "bounded": 0,
-        }
+# Độ chính xác: house = tới số nhà/toà nhà; street = chỉ tới tuyến đường; area = phường/quận (rất lệch)
+PRECISION_RANK = {"house": 3, "street": 2, "area": 1}
+MAX_PLACE_FROM_CAMPUS_M = 3000  # quán cách cổng trường xa hơn -> kết quả định vị sai
+
+
+def _near_campus(lat: float, lng: float, campus: Optional[str]) -> bool:
+    gates = CAMPUS_GATES.get(campus or "", []) or [g for gs in CAMPUS_GATES.values() for g in gs]
+    return any(haversine(lat, lng, g["lat"], g["lng"]) <= MAX_PLACE_FROM_CAMPUS_M for g in gates)
+
+
+def _google_geocode(address: str) -> list[dict]:
+    """Google Geocoding API (chỉ khi có GOOGLE_MAPS_API_KEY trong .env server)."""
+    key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+    if not key:
+        return []
+    import requests
+
+    r = requests.get(
+        "https://maps.googleapis.com/maps/api/geocode/json",
+        params={"address": address, "key": key, "region": "vn", "language": "vi",
+                "bounds": "10.3,106.3|11.2,107.1"},
+        timeout=8,
     )
-    req = urllib.request.Request(url, headers={"User-Agent": GEO_UA, "Accept-Language": "vi"})
-    with urllib.request.urlopen(req, timeout=8) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    if data:
-        return float(data[0]["lat"]), float(data[0]["lon"])
-    return None
+    data = r.json()
+    if data.get("status") not in ("OK", "ZERO_RESULTS"):
+        print(f"[GEOCODE] Google status={data.get('status')}")
+        return []
+    level = {"ROOFTOP": "house", "RANGE_INTERPOLATED": "house", "GEOMETRIC_CENTER": "street", "APPROXIMATE": "area"}
+    out = []
+    for res in data.get("results", []):
+        loc = res["geometry"]["location"]
+        prec = level.get(res["geometry"].get("location_type"), "area")
+        if prec == "street" and "route" not in res.get("types", []) and "street_address" not in res.get("types", []):
+            prec = "area"
+        out.append({"lat": loc["lat"], "lng": loc["lng"], "precision": prec, "provider": "google",
+                    "label": res.get("formatted_address", "")})
+    return out
 
 
-def geocode_address(address: str):
-    """Dia chi -> (lat, lng, approx). Thu day du truoc, rut gon dan neu khong tim thay.
-    approx=True nghia la phai bo bot chi tiet (vd so nha/hem) nen vi tri chi gan dung.
-    Tra ve None neu khong tim duoc; raise HTTPException 503 neu khong goi duoc dich vu."""
+_last_nominatim = [0.0]
+
+
+_GENERIC_ADDR = {"hem", "ngo", "ngach", "kiet", "duong", "pho", "so", "phuong", "quan", "huyen", "thanh", "thanh pho",
+                 "tp", "ho", "chi", "minh", "hcm", "tphcm", "khu", "viet", "nam", "q", "p", "f"}
+
+
+def _addr_tokens(text: str) -> set[str]:
+    folded = unicodedata.normalize("NFD", text.lower())
+    folded = "".join(ch for ch in folded if unicodedata.category(ch) != "Mn").replace("đ", "d")
+    return {t for t in re.findall(r"[a-z0-9]+", folded) if t not in _GENERIC_ADDR and not t.isdigit()}
+
+
+def _nominatim(q: str, original: Optional[str] = None) -> list[dict]:
+    """Nominatim (OSM), tối đa 1 request/giây theo chính sách sử dụng."""
+    import requests
+
+    wait = 1.1 - (time.time() - _last_nominatim[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last_nominatim[0] = time.time()
+    r = requests.get(
+        "https://nominatim.openstreetmap.org/search",
+        params={"format": "jsonv2", "limit": 3, "countrycodes": "vn", "q": q, "addressdetails": 1,
+                "viewbox": "106.3,11.2,107.1,10.3", "bounded": 1},
+        headers={"User-Agent": GEO_UA, "Accept-Language": "vi"},
+        timeout=8,
+    )
+    r.raise_for_status()
+    out = []
+    for d in r.json():
+        addr = d.get("address") or {}
+        kind = d.get("addresstype") or d.get("type") or ""
+        if addr.get("house_number"):
+            prec = "house"
+        elif kind in ("building", "house", "amenity", "shop", "restaurant", "cafe", "fast_food", "tourism", "leisure"):
+            # Điểm POI có tên: chỉ tin khi tên POI trùng phần lớn từ khoá người dùng nhập
+            # (tránh "Ký túc xá khu A" khớp nhầm "Đình thần Linh Trung")
+            want = _addr_tokens((original or q).split(",")[0])
+            got_name = _addr_tokens(d.get("name") or "")
+            prec = "house" if want and len(want & got_name) >= max(1, (len(want) + 1) // 2) else "area"
+        elif kind in ("road", "street", "residential", "pedestrian", "footway", "service", "path", "living_street"):
+            prec = "street"
+        else:
+            prec = "area"
+        # Tên đường kết quả phải trùng tên đường người dùng nhập (vd "Phường 4" không được coi là số nhà 4)
+        first = (original or q).split(",")[0]
+        street_q = _addr_tokens(re.sub(r"^\s*(?:hẻm|hem|ngõ|ngách|kiệt)?\s*[\d/a-zA-Z]*\d[\d/a-zA-Z]*\s*", "", first, flags=re.I))
+        road = _addr_tokens(addr.get("road") or "")
+        if prec != "area" and street_q and road and not (street_q & road):
+            prec = "area"
+        out.append({"lat": float(d["lat"]), "lng": float(d["lon"]), "precision": prec, "provider": "nominatim",
+                    "label": d.get("display_name", "")})
+    return out
+
+
+def geocode_address(address: str, campus: Optional[str] = None) -> Optional[dict]:
+    """Địa chỉ -> {lat, lng, precision, provider, label} tốt nhất gần trường, hoặc None.
+    Thứ tự: Google Geocoding (nếu có key) -> Nominatim (đầy đủ, rồi rút gọn số hẻm/ngách).
+    Kết quả rút gọn bị hạ độ chính xác. Raise 503 nếu không gọi được dịch vụ nào."""
+    import requests
+
     base = " ".join(address.split())
     low = base.lower()
     has_city = any(k in low for k in ("hồ chí minh", "ho chi minh", "hcm", "tphcm", "sài gòn", "sai gon"))
-    suffix = "" if has_city else ", Thành phố Hồ Chí Minh"
+    full = base + ("" if has_city else ", Thành phố Hồ Chí Minh")
 
-    cleaned = re.sub(r"\b(\d+)[A-Za-z]?(?:\s*[/\\]\s*\d+[A-Za-z]?)+", r"\1", base)
-    parts = [x.strip() for x in cleaned.split(",") if x.strip()]
-    tries: list[tuple[str, bool]] = [(base + suffix, False)]
-    if cleaned != base:
-        tries.append((cleaned + suffix, True))
-    for i in (1, 2):
-        if len(parts) > i:
-            tries.append((", ".join(parts[i:]) + suffix, True))
-
-    seen, uniq = set(), []
-    for q, approx in tries:
-        if q not in seen:
-            seen.add(q)
-            uniq.append((q, approx))
-
+    candidates: list[dict] = []
     net_errors = 0
-    for i, (q, approx) in enumerate(uniq[:5]):
-        if i:
-            time.sleep(1.1)  # Nominatim: toi da 1 request/giay
-        try:
-            got = _nominatim(q)
-        except (urllib.error.URLError, TimeoutError, ValueError):
-            net_errors += 1
-            continue
-        if got:
-            return got[0], got[1], approx
-    if net_errors == len(uniq[:5]):
-        raise HTTPException(503, "Khong goi duoc dich vu dinh vi dia chi (Nominatim). Kiem tra mang.")
-    return None
+    try:
+        candidates += _google_geocode(full)
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        print(f"[GEOCODE] Google lỗi: {exc}")
+
+    if not any(c["precision"] == "house" and _near_campus(c["lat"], c["lng"], campus) for c in candidates):
+        cleaned = re.sub(r"\b(\d+)[A-Za-z]?(?:\s*[/\\]\s*\d+[A-Za-z]?)+", r"\1", base)  # 12/3/4 -> 12
+        suffix = "" if has_city else ", Thành phố Hồ Chí Minh"
+        tries = [(full, False)]
+        if cleaned != base:
+            tries.append((cleaned + suffix, True))
+        # rút gọn dần (bỏ số nhà/hẻm ở đầu) để vẫn có vị trí GỢI Ý cho bước ghim bản đồ
+        parts = [x.strip() for x in cleaned.split(",") if x.strip()]
+        for i in (1, 2):
+            if len(parts) > i:
+                tries.append((", ".join(parts[i:]) + suffix, True))
+        for q, reduced in tries:
+            try:
+                got = _nominatim(q, base)
+            except (requests.RequestException, ValueError) as exc:
+                print(f"[GEOCODE] Nominatim lỗi: {exc}")
+                net_errors += 1
+                continue
+            for c in got:
+                if reduced and c["precision"] == "house":
+                    c["precision"] = "street"  # đã bỏ số hẻm -> chỉ còn đúng tới đường
+                candidates.append(c)
+            if any(c["precision"] == "house" for c in got) or any(_near_campus(c["lat"], c["lng"], campus) for c in candidates):
+                break
+        if net_errors == len(tries) and not candidates:
+            raise HTTPException(503, "Không gọi được dịch vụ định vị địa chỉ. Kiểm tra mạng.")
+
+    near = [c for c in candidates if _near_campus(c["lat"], c["lng"], campus)]
+    if not near:
+        return None
+    return max(near, key=lambda c: (PRECISION_RANK[c["precision"]], c["provider"] == "google"))
 
 
 _GOOGLE_HOST = re.compile(r"(^|\.)google\.[a-z.]+$")
@@ -432,27 +529,61 @@ def coords_from_maps_url(url: str):
     return None
 
 
-def resolve_location(address: str, lat, lng, maps_url: Optional[str] = None):
-    """Tra ve (lat, lng, approx, source). Uu tien: toa do client > link Google Maps > dia chi."""
+
+
+def resolve_location(address: str, lat, lng, maps_url: Optional[str] = None, campus: Optional[str] = None):
+    """Trả về (lat, lng, approx, source). Ưu tiên: ghim trên bản đồ > link Google Maps > địa chỉ.
+    Địa chỉ chỉ định vị được tới tuyến đường/khu vực -> 422 code=needs_pin kèm vị trí gợi ý,
+    frontend mở bản đồ để người dùng ghim đúng chỗ (không lưu toạ độ gần đúng)."""
+    def check(la: float, ln: float, what: str):
+        if not _near_campus(la, ln, campus):
+            raise HTTPException(422, f"Vị trí {what} cách trường hơn {MAX_PLACE_FROM_CAMPUS_M // 1000} km — kiểm tra lại.")
+
     if lat is not None and lng is not None:
+        check(lat, lng, "đã ghim")
         return lat, lng, False, "client"
     if maps_url and maps_url.strip():
         got = coords_from_maps_url(maps_url)
         if not got:
             raise HTTPException(
                 422,
-                "Khong doc duoc toa do tu link Google Maps. Hay dan link day du cua quan "
-                "(Chia se > Sao chep lien ket) hoac de trong de dinh vi theo dia chi.",
+                "Không đọc được toạ độ từ link Google Maps. Hãy dán link đầy đủ của quán "
+                "(Chia sẻ > Sao chép liên kết) hoặc ghim vị trí trên bản đồ.",
             )
+        check(got[0], got[1], "trong link Google Maps")
         return got[0], got[1], False, "maps_link"
-    got = geocode_address(address)
+    got = geocode_address(address, campus)
     if not got:
         raise HTTPException(
             422,
-            "Khong dinh vi duoc dia chi nay. Hay nhap day du hon (so nha, ten duong, phuong, quan) "
-            "hoac dan link Google Maps cua quan.",
+            {"code": "needs_pin", "message": "Không định vị được địa chỉ này gần trường. "
+             "Hãy ghim vị trí quán trên bản đồ hoặc dán link Google Maps.", "lat": None, "lng": None,
+             "precision": None},
         )
-    return got[0], got[1], got[2], "address"
+    if got["precision"] != "house":
+        raise HTTPException(
+            422,
+            {"code": "needs_pin",
+             "message": ("Địa chỉ chỉ định vị được tới tuyến đường" if got["precision"] == "street"
+                         else "Địa chỉ chỉ định vị được tới phường/quận")
+             + " — vị trí có thể lệch vài trăm mét. Hãy ghim đúng cửa quán trên bản đồ (đã đặt sẵn ở vị trí gợi ý).",
+             "lat": got["lat"], "lng": got["lng"], "precision": got["precision"]},
+        )
+    return got["lat"], got["lng"], False, f"address:{got['provider']}"
+
+
+class GeocodeIn(BaseModel):
+    address: str = Field(min_length=4, max_length=255)
+    campus: Literal["q5", "lang"]
+
+
+@app.post("/geocode")
+def geocode_preview(body: GeocodeIn):
+    """Xem trước vị trí của địa chỉ (để người dùng kiểm tra/ghim lại trước khi gửi)."""
+    got = geocode_address(body.address, body.campus)
+    if not got:
+        return {"found": False}
+    return {"found": True, **got}
 
 
 def derive_prices(pmin, pmax, dishes):
@@ -525,9 +656,14 @@ def fetch_menu(cur, place_ids):
     return dishes, meta
 
 
+from services.dish_match import any_dish_matches
+from services.walking import CAMPUS_GATES, campus_distances, origin_distances, gate_by_id
+
+# Toạ độ gốc = cổng chính của từng cơ sở (OSM). Khoảng cách thật tính theo cổng gần nhất (services/walking.py).
+# Cũ: "lang" = (10.87005, 106.8004) nằm cạnh ĐH CNTT, lệch ~750 m so với HCMUS Linh Trung.
 CAMPUSES = {
-    "q5": {"lat": 10.762622, "lng": 106.68236, "short": "Quan 5"},
-    "lang": {"lat": 10.87005, "lng": 106.8004, "short": "Lang DH"},
+    "q5": {"lat": CAMPUS_GATES["q5"][0]["lat"], "lng": CAMPUS_GATES["q5"][0]["lng"], "short": "Quan 5"},
+    "lang": {"lat": CAMPUS_GATES["lang"][0]["lat"], "lng": CAMPUS_GATES["lang"][0]["lng"], "short": "Lang DH"},
 }
 
 
@@ -743,8 +879,9 @@ def list_places(
     cur = conn.cursor(dictionary=True)
     try:
         sql = (
-            "SELECT id, name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text AS hours "
-            "FROM places WHERE campus = %s"
+            "SELECT id, name, campus, lat, lng, alley_entrance_lat, alley_entrance_lng, "
+            "price_min, price_max, cuisine, address, hours_text AS hours "
+            "FROM places WHERE campus = %s AND is_active = 1"
         )
         params: list[Any] = [campus]
         if budget is not None:
@@ -752,32 +889,8 @@ def list_places(
             params.append(budget)
 
         food_target = food or cuisine
-        if food_target:
-            exact_phrases, fallback_tokens = extract_search_keywords(food_target)
-            if not exact_phrases:
-                exact_phrases = [food_target.strip().lower()]
-
-            # Ưu tiên 1: Khớp chính xác cụm từ đầy đủ (VD: "bún bò")
-            or_clauses = " OR ".join(["LOWER(cuisine) LIKE %s OR LOWER(name) LIKE %s"] * len(exact_phrases))
-            exact_params = list(params)
-            for term in exact_phrases:
-                p = f"%{term.lower()}%"
-                exact_params.extend([p, p])
-            cur.execute(sql + f" AND ({or_clauses})", tuple(exact_params))
-            rows = cur.fetchall()
-
-            # Ưu tiên 2: Nếu cụm đầy đủ ra 0 quán thì mới nới sang từng từ đơn (VD: "bún", "bò")
-            if not rows and fallback_tokens:
-                fb_clauses = " OR ".join(["LOWER(cuisine) LIKE %s OR LOWER(name) LIKE %s"] * len(fallback_tokens))
-                fb_params = list(params)
-                for tk in fallback_tokens:
-                    p = f"%{tk.lower()}%"
-                    fb_params.extend([p, p])
-                cur.execute(sql + f" AND ({fb_clauses})", tuple(fb_params))
-                rows = cur.fetchall()
-        else:
-            cur.execute(sql, tuple(params))
-            rows = cur.fetchall()
+        cur.execute(sql, tuple(params))
+        rows = cur.fetchall()
         dish_names: dict[int, list[str]] = {}
         if rows:
             fmt = ",".join(["%s"] * len(rows))
@@ -791,6 +904,18 @@ def list_places(
                     dish_names.setdefault(d["place_id"], []).append(d["name"])
             except Exception:
                 pass
+        if food_target:
+            # Khớp theo NGUYÊN TỪ + tôn trọng dấu (services/dish_match.py) trên tên quán, loại hình VÀ thực đơn.
+            # "phở" không còn ra "phô mai", "cơm" không ra "cốm", "mì" không ra "bánh mì".
+            def _hay(r):
+                return [r["name"], r.get("cuisine") or "", *dish_names.get(r["id"], [])]
+            exact_phrases, fallback_tokens = extract_search_keywords(food_target)
+            phrases = exact_phrases or [food_target.strip()]
+            hit = [r for r in rows if any(any_dish_matches(ph, _hay(r)) for ph in phrases)]
+            # Cụm đầy đủ ra 0 quán -> nới sang từng từ đơn (VD "bún bò xào" -> "bún", "bò", "xào")
+            if not hit and fallback_tokens:
+                hit = [r for r in rows if any(any_dish_matches(tk, _hay(r)) for tk in fallback_tokens)]
+            rows = hit
     finally:
         cur.close()
         conn.close()
@@ -799,10 +924,22 @@ def list_places(
         _catalog_names[campus] = tuple({row["name"] for row in rows} |
                                        {name for menu in dish_names.values() for name in menu})
 
+    # Quãng ĐI BỘ thật từ cổng gần nhất (cache MySQL); OSRM lỗi -> chim bay, kind="straight"
+    walk: dict[int, dict] = {}
+    if rows:
+        conn = get_conn()
+        try:
+            walk = campus_distances(conn, campus, rows)
+        except Exception as exc:  # không để lỗi định tuyến làm hỏng danh sách quán
+            print(f"[WALK] {type(exc).__name__}: {exc}")
+        finally:
+            conn.close()
+
     out = []
     for p in rows:
         lat, lng = float(p["lat"]), float(p["lng"])
-        meters = haversine(origin["lat"], origin["lng"], lat, lng)
+        w = walk.get(p["id"])
+        meters = w["meters"] if w else haversine(origin["lat"], origin["lng"], lat, lng)
         if radius_m is not None and meters > radius_m:
             continue
         out.append(
@@ -818,11 +955,63 @@ def list_places(
                 "address": p["address"],
                 "hours": p["hours"],
                 "meters": round(meters),
+                "distance_kind": w["kind"] if w else "straight",
+                "gate_id": w["gate"] if w else None,
                 "dish_names": dish_names.get(p["id"], []),
             }
         )
     out.sort(key=lambda x: x["meters"])
     return out
+
+class DistancesIn(BaseModel):
+    campus: Literal["q5", "lang"]
+    origin_lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    origin_lng: Optional[float] = Field(default=None, ge=-180, le=180)
+    place_ids: Optional[list[int]] = Field(default=None, max_length=500)
+
+
+@app.get("/campuses")
+def list_campuses():
+    """Cổng trường (OSM) dùng làm điểm xuất phát khi chưa có GPS."""
+    return {k: {"gates": v} for k, v in CAMPUS_GATES.items()}
+
+
+@app.post("/distances")
+def walking_distances(body: DistancesIn):
+    """Quãng đi bộ thật tới các quán của 1 cơ sở.
+    Không gửi origin (hoặc origin là cổng trường) -> tính từ cổng GẦN NHẤT, có cache.
+    Gửi origin GPS -> tính từ vị trí đó (cache ngắn hạn trong RAM)."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        sql = ("SELECT id, lat, lng, alley_entrance_lat, alley_entrance_lng FROM places "
+               "WHERE campus=%s AND is_active=1")
+        params: list[Any] = [body.campus]
+        if body.place_ids:
+            sql += f" AND id IN ({','.join(['%s'] * len(body.place_ids))})"
+            params += body.place_ids
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+        cur.close()
+        gps = body.origin_lat is not None and body.origin_lng is not None
+        if gps:
+            if haversine(body.origin_lat, body.origin_lng, CAMPUSES[body.campus]["lat"], CAMPUSES[body.campus]["lng"]) > 15000:
+                raise HTTPException(400, "Vị trí cách trường hơn 15 km")
+            res = origin_distances(conn, body.campus, body.origin_lat, body.origin_lng, rows)
+        else:
+            res = campus_distances(conn, body.campus, rows)
+    finally:
+        conn.close()
+    return {
+        "campus": body.campus,
+        "origin": "gps" if gps else "gate",
+        "items": [
+            {"place_id": pid, "meters": v["meters"], "seconds": v["seconds"], "kind": v["kind"],
+             "via_alley": v["via_alley"], "gate": gate_by_id(v["gate"])}
+            for pid, v in sorted(res.items(), key=lambda kv: kv[1]["meters"])
+        ],
+    }
+
 
 class ReviewIn(BaseModel):
     place_id: int
@@ -830,26 +1019,38 @@ class ReviewIn(BaseModel):
     body: str = Field(min_length=4, max_length=500)
 
 
-_TOXIC_WORDS = {
-    "đm", "dm", "đkm", "dkm", "vcl", "vl", "cc", "cl", "đéo", "deo", "lồn", "lon",
-    "cặc", "cac", "buồi", "buoi", "ngu", "chó", "súc vật", "suc vat", "mất dạy",
-    "mat day", "khốn nạn", "khon nan", "lừa đảo", "lua dao", "cút", "cut", "chết tiệt",
+# Tầng 1 chỉ chặn từ CHẮC CHẮN tục/xúc phạm. Câu chê quán (dở, mặn, đắt, "lừa đảo" tính tiền) để Gemini xét.
+_TOXIC_ALWAYS = {
+    "đm", "dm", "đkm", "dkm", "đcm", "dcm", "vcl", "vkl", "vl", "cc", "clm", "đéo", "lồn", "cặc", "buồi",
+    "địt", "đĩ", "shit", "fuck", "fucking", "wtf",
 }
+_TOXIC_PHRASES = ("súc vật", "mất dạy", "khốn nạn", "chết tiệt", "óc chó", "đồ chó")
+# Viết che: đ**, đ.m, d.m, đ m, f*ck, sh*t
+_TOXIC_MASKED = re.compile(r"(?<!\w)(?:đ\W*m(?!\w)|d\.m(?!\w)|đ\*+|f\*+ck|sh\*+t|c\*+c|l\*+n)", re.I)
+# Từ chỉ tục khi viết CÓ DẤU; bản không dấu trùng từ thường (ngủ/ngu, lớn/lồn, cắt/cút, buổi/buồi, các/cặc, đẹo...)
+_TOXIC_IF_ACCENTED_TEXT = {"ngu", "cút"}
 _SPAM_PATTERNS = [
     r"(https?://|www\.|\.com\b|\.vn\b|\.net\b|t\.me/|zalo\.me/)",  # link quảng cáo
     r"(0\d{9,10}|\+84\d{9,10})",                                  # số điện thoại
-    r"(.)\1{4,}",                                                  # lặp 1 ký tự >= 5 lần (vd: aaaaa)
+    r"(.)\1{6,}",                                                  # lặp 1 ký tự >= 7 lần (vd: aaaaaaa); "ngonnnn" vẫn ok
     r"^[^a-zA-ZÀ-ỹ0-9]+$",                                         # chỉ toàn ký tự đặc biệt/emoji
 ]
+
+
+def _has_vietnamese_marks(text: str) -> bool:
+    return any(unicodedata.category(ch) == "Mn" for ch in unicodedata.normalize("NFD", text)) or "đ" in text.lower()
+
 
 def classify_review_moderation(text: str) -> str:
     """Trả về 'clean' | 'spam' | 'toxic' (Tầng 1: Rule/Regex -> Tầng 2: Gemini Flash)."""
     raw = text.strip()
-    low = raw.lower()
+    low = unicodedata.normalize("NFC", raw.lower())
 
     # Tầng 1: Lọc nhanh Toxic & Spam rõ ràng
     tokens = set(re.findall(r"\w+", low))
-    if (tokens & _TOXIC_WORDS) or any(w in low for w in ("súc vật", "mất dạy", "khốn nạn", "lừa đảo")):
+    if tokens & _TOXIC_ALWAYS or any(ph in low for ph in _TOXIC_PHRASES) or _TOXIC_MASKED.search(low):
+        return "toxic"
+    if tokens & _TOXIC_IF_ACCENTED_TEXT and _has_vietnamese_marks(low.replace("ngu", "").replace("cút", "")):
         return "toxic"
 
     for pat in _SPAM_PATTERNS:
@@ -874,7 +1075,7 @@ def classify_review_moderation(text: str) -> str:
         )
         try:
             r = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')}:generateContent?key={api_key}",
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 timeout=5.0,
             )
@@ -1103,7 +1304,7 @@ def add_history(body: HistoryIn, user: dict = Depends(current_user)):
         conn.close()
 
 
-CAMPUS_Q5 = re.compile(r"quan\s*5|q\.?\s*5|nguyen van cu|nvc", re.I)
+CAMPUS_Q5 = re.compile(r"\bquan\s*5(?!\d)|\bq\.?\s*5(?!\d)|nguyen van cu|\bnvc\b", re.I)
 CAMPUS_LANG = re.compile(r"lang|linh trung|thu duc", re.I)
 def normalize_text(text: str) -> str:
     text = text.lower().replace("đ", "d")
@@ -1123,7 +1324,8 @@ def parse_radius(text: str):
     if not m:
         return None
     n = float(m.group(1).replace(",", "."))
-    return int(n * 1000) if m.group(2).lower() == "km" else int(n)
+    meters = int(n * 1000) if m.group(2).lower() == "km" else int(n)
+    return meters if meters > 0 else None
 
 
 
@@ -1144,7 +1346,7 @@ class ChatBody(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     allergies: list[str] = Field(default_factory=list)  # <-- THÊM DÒNG NÀY
     suggested_foods: list[str] = Field(default_factory=list)
-    distance_mode: Literal["radius", "walking"] = "radius"
+    distance_mode: Literal["radius", "walking"] = "walking"  # mặc định quãng đi bộ thật; "radius" khi người dùng nói "đường chim bay"
     sort_order: Optional[Literal["near", "price_asc", "price_desc"]] = None
     open_at: Optional[int] = Field(default=None, ge=0, lt=1440)
     pending_action: Optional[Literal["confirm_emotion_search"]] = None
@@ -1198,12 +1400,19 @@ def _resolve_search_offer(message: str):
     return None, clean
 
 
+# Sở thích gắn với món (khác chế độ ăn chay/mặn của người dùng)
+_DISH_ATTR_PREFS = {"cay", "khong_cay", "it_cay", "thanh_dam"}
+
+
 @app.post("/chat")
 def chat(body: ChatBody):
     return _chat_turn(body, regex_only=False)
 
 
 def _chat_turn(body: ChatBody, *, regex_only: bool):
+    if regex_only:
+        # "1 xị", "2 chục", "nửa cây số", "cs2"... -> dạng chuẩn regex hiểu được
+        body = body.model_copy(update={"message": normalize_slang(body.message)})
 
     previous = {
         "campus": body.campus,
@@ -1249,7 +1458,13 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     if choice == "":
         return {**body.model_dump(exclude={"message"}), "ready": False,
                 "reply": "Bạn chọn giúp mình một trong các món: " + ", ".join(body.suggested_foods) + " nhé."}
-    message, modifiers = search_modifiers(message)
+    # Bộ lọc phụ (cay/chay, sắp xếp, đi bộ, giờ mở, nhóm người) bằng regex CHỈ dùng ở nhánh dự phòng.
+    # Có Gemini thì gửi nguyên câu cho Gemini hiểu, regex không chen vào / không cắt bớt câu.
+    if regex_only:
+        message, modifiers = search_modifiers(message)
+    else:
+        modifiers = {}
+    pref_mentioned = False  # lượt này người dùng có nhắc sở thích (cay/chay/...) không
     if body.pending_action and (choice or CAMPUS_Q5.search(normalize_text(message)) or CAMPUS_LANG.search(normalize_text(message))):
         decision = decision or "accept"
     if decision:
@@ -1270,6 +1485,15 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             extracted = ExtractedIntent() if (decision or modifiers or offer_radius is not None) and not message else extract_intent(message, previous)
             extracted = validate_intent(extracted)
             food_options = extracted.food_options
+            pref_mentioned = extracted.preference is not None
+            if extracted.distance_mode:
+                distance_mode = extracted.distance_mode
+            if extracted.group_size and extracted.group_size > 1 and (extracted.budget or extracted.budget_min):
+                n = extracted.group_size
+                extracted = extracted.model_copy(update={
+                    "budget": extracted.budget // n if extracted.budget else None,
+                    "budget_min": (extracted.budget_min + n - 1) // n if extracted.budget_min else None,
+                })
             if "sort_order" not in modifiers and extracted.sort_order:
                 sort_order = extracted.sort_order
             if "open_at" not in modifiers and extracted.open_at is not None:
@@ -1300,7 +1524,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         merged_all = list(intent.get("allergies") or [])
         for pat in (
             r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
-            r"(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
+            r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
             r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
             r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
         ):
@@ -1310,6 +1534,15 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
                     if 1 <= len(clean_p) <= 30 and clean_p not in merged_all:
                         merged_all.append(clean_p)
         intent["allergies"] = merged_all
+        # Che các mệnh đề dị ứng để "không ăn được hải sản" không bị hiểu thành tên món
+        food_message = message
+        for pat in (
+            r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?[^,.!?;]+",
+            r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?[^,.!?;]+",
+            r"kiêng\s+(?:ăn\s+)?[^,.!?;]+",
+            r"tránh\s+(?:món\s+có\s+)?[^,.!?;]+",
+        ):
+            food_message = re.sub(pat, ",", food_message, flags=re.I)
         # Chuyển văn bản về dạng không dấu để Regex dễ nhận diện
 
         # Giữ lại ngữ cảnh trước đó
@@ -1325,7 +1558,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             intent["preference"] = "man"
 
         # Nhận diện ngân sách – dùng normalizer (hỗ trợ 200000, 200k, v.v.)
-        food_res = fallback_extract_food(message)
+        food_res = fallback_extract_food(food_message)
         budget_message = message
         if food_res.place_name:
             budget_message = budget_message.replace(food_res.place_name, "", 1)
@@ -1361,26 +1594,15 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
             intent["food_name"] = None
         
         # Fallback nhận diện cảm xúc (khi Gemini offline)
-        low_msg = re.sub(r"\b(?:không|khong|ko|chẳng|chưa)\s+(?:còn\s+)?(?:buồn|buon|vui|mệt|met|stress|chán|chan)\b", "", message.lower())
-        emo_cat = None
-        if any(w in low_msg for w in ("stress", "căng thẳng", "cang thang", "áp lực", "ap luc", "deadline")):
-            emo_cat = "stress"
-        elif any(w in low_msg for w in ("buồn", "buon", "thất vọng", "that vong", "cô đơn", "co don")):
-            emo_cat = "sadness"
-        elif any(w in low_msg for w in ("mệt", "met", "kiệt sức", "kiet suc", "uể oải", "ue oai", "đuối", "duoi")):
-            emo_cat = "tiredness"
-        elif any(w in low_msg for w in ("vui", "hạnh phúc", "hanh phuc", "phấn khởi")):
-            emo_cat = "happiness"
-        elif any(w in low_msg for w in ("tự thưởng", "tu thuong", "ăn mừng", "an mung")):
-            emo_cat = "celebration"
-        elif any(w in low_msg for w in ("chán", "chan", "ngán", "ngan")):
-            emo_cat = "boredom"
+        # So khớp theo TỪ: "duoi 35k" (dưới) không còn bị hiểu là "đuối", "500 met" không là "mệt"
+        low_msg = message.lower()
+        emo_cat = fallback_emotion(message)
 
         turn = (previous.get("turn_count") or 0) + 1
         intent["turn_count"] = turn
 
         if emo_cat and not re.search(r"\btim\b", normalized_message):
-            wants_food = any(w in low_msg for w in ("ăn", "an", "món", "mon", "quán", "quan", "gợi ý", "goi y"))
+            wants_food = bool(re.search(r"(?<!\w)(?:ăn|an|món|mon|quán|quan|gợi ý|goi y)(?!\w)", low_msg))
             intent["intent"] = "emotion_based_food_suggestion"
             intent["emotion"] = {"category": emo_cat, "confidence": 0.85, "wants_food_suggestion": wants_food}
             intent["emotion_turn"] = turn
@@ -1394,6 +1616,21 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         merge_limits(intent, {"budget_min": low, "budget": high})
     if "preference" in modifiers:
         intent["preference"] = modifiers["preference"]
+    # Đổi sang món khác mà không nhắc lại cay/không cay/thanh đạm -> bỏ sở thích thuộc về món cũ
+    # (vd "mì cay" -> "cơm tấm" không còn lọc "cay"). Chế độ ăn chay/mặn vẫn giữ qua các lượt.
+    new_food = normalize_text(intent.get("food_name") or "").strip()
+    old_food = normalize_text(previous.get("food_name") or "").strip()
+    # Nhánh Gemini: Gemini quyết định lượt này có nhắc sở thích không (extracted.preference != null).
+    # Nhánh regex: dò từ khoá.
+    if regex_only:
+        pref_mentioned = "preference" in modifiers or bool(re.search(
+            r"\bcay\b(?! so\b)|\bthanh dam\b|\bit dau mo\b", normalized_message
+        ))
+    mentions_attr = pref_mentioned
+    if (new_food and new_food != old_food and not mentions_attr
+            and intent.get("preference") in _DISH_ATTR_PREFS
+            and intent.get("preference") == previous.get("preference")):
+        intent["preference"] = None
     if re.search(r"\b(?:tim|kiem)\b", normalized_message) and re.search(r"\b(?:khong|ko|chang) (?:con )?(?:buon|met|vui|stress|chan)\b", normalized_message):
         intent.update(intent="search_food", emotion=None)
     if any_dish:
@@ -1608,7 +1845,7 @@ def contribute_place(
     try:
         if depth > 50:
             raise HTTPException(503, "He thong dang tai cao. Thu lai sau.")
-        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url)
+        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
         price_min, price_max = derive_prices(body.price_min, body.price_max, [])
 
         conn = get_conn()
@@ -1757,7 +1994,7 @@ def contribute_with_menu(
     try:
         if depth > 50:
             raise HTTPException(503, "He thong dang tai cao.")
-        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url)
+        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
         price_min, price_max = derive_prices(body.price_min, body.price_max, body.dishes)
         name = body.name.strip()
         conn = get_conn()

@@ -197,6 +197,40 @@ CREATE TABLE IF NOT EXISTS collection_places (
   CONSTRAINT fk_cp_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ----------------------------
+-- Cache quãng ĐI BỘ thật từ cổng trường gần nhất (OSRM foot). Backend tự tạo nếu thiếu.
+-- fingerprint đổi (toạ độ quán / cổng hẻm / danh sách cổng) -> tự tính lại.
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS place_walk_distance (
+  place_id    INT PRIMARY KEY,
+  campus      ENUM('q5','lang') NOT NULL,
+  meters      INT NOT NULL,
+  seconds     INT NOT NULL,
+  kind        ENUM('walking','straight') NOT NULL,
+  gate_id     VARCHAR(40) NULL,
+  via_alley   TINYINT(1) NOT NULL DEFAULT 0,
+  fingerprint VARCHAR(160) NOT NULL,
+  computed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_walk_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------
+-- Nguồn của quán nạp từ OSM / Google Maps (backend-python/test_data/sync_places.py).
+-- source_ref cố định ("node/123", "gmaps:ab12...") -> sync cập nhật tại chỗ, giữ nguyên ID quán.
+-- synthetic_menu = 1: thực đơn + giá còn giả lập (xem test_data/MENU_GIA_LAP.md).
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS place_sources (
+  place_id       INT PRIMARY KEY,
+  source_ref     VARCHAR(40) NOT NULL,
+  source         VARCHAR(20) NOT NULL DEFAULT 'osm',
+  alley_reason   VARCHAR(255) NOT NULL,
+  synthetic_menu TINYINT(1) NOT NULL DEFAULT 1,
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  real_menu_at   TIMESTAMP NULL,
+  UNIQUE KEY uq_source_ref (source_ref),
+  CONSTRAINT fk_source_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ============================================================

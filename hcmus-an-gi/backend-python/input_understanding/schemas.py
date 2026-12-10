@@ -34,7 +34,11 @@ class ExtractedIntent(BaseModel):
     campus: Optional[Literal["q5", "lang"]] = None
 
     sort_order: Optional[Literal["price_asc", "price_desc", "near"]] = None
-    open_at: Optional[int] = Field(default=None, ge=0, lt=1440)
+    # "đi bộ" / "đường đi bộ" -> walking; "đường chim bay" -> radius. null = giữ như cũ
+    distance_mode: Optional[Literal["walking", "radius"]] = None
+    # "đi 3 người 150k" -> group_size=3; backend chia ngân sách theo đầu người
+    group_size: Optional[int] = Field(default=None, ge=1, le=50)
+    open_at: Optional[int] = Field(default=None, ge=0, le=1439)
     food_options: list[str] = Field(default_factory=list)
 
     # Ngân sách (VND)
@@ -51,7 +55,8 @@ class ExtractedIntent(BaseModel):
     # Food Understanding
     food_name: Optional[str] = None
     place_name: Optional[str] = None
-    preference: Optional[str] = None     # sở thích (cay, khong_cay, chay, thanh_dam)
+    # sở thích nhắc tới TRONG TIN NHẮN NÀY (null = lượt này không nhắc)
+    preference: Optional[Literal["cay", "khong_cay", "it_cay", "chay", "man", "thanh_dam"]] = None
 
     cuisine: Optional[str] = None
     keywords: list[str] = Field(default_factory=list)

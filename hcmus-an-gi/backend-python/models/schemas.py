@@ -177,3 +177,9 @@ class DirectionsResponse(BaseModel):
     stage2_total_m: float = 0.0
     has_alley_data: bool = False
     message: str = ""
+    # Điểm xuất phát thực tế: cổng trường gần nhất (nếu không có GPS) hoặc vị trí người dùng
+    start_label: str = ""
+    start_lat: Optional[float] = None
+    start_lng: Optional[float] = None
+    total_distance_m: float = 0.0
+    distance_kind: str = "walking"  # walking | straight (OSRM lỗi)

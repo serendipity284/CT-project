@@ -1,4 +1,5 @@
-import { continuesSearch, matchesDish, openAt } from "./lib/chat-search";
+import { matchesDish, openAt } from "./lib/chat-search";
+import { anyDishMatches, dishMatches } from "./lib/dish-match";
 import { useCallback, useEffect, useMemo,useRef, useState } from "react";
 import { Bookmark, RefreshCw, Send, Trash2 } from "lucide-react";
 import {
@@ -7,6 +8,7 @@ import {
   RADIUS_PRESETS,
   haversine,
   vnd,
+  gateById,
   
   type CampusId,
 } from "./lib/campuses";
@@ -14,9 +16,11 @@ import { replyFor, type ChatTurn, type Intent } from "./lib/chat-intent";
 import type { Place } from "./lib/places-data";
 import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
+import { fetchWalkDistances, type WalkInfo } from "./lib/walking";
+import { LocationPicker, type LatLng } from "./components/LocationPicker";
 import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
-import { avatarSrc, fetchMe, searchHeanaPlaces } from "./lib/api";
+import { ApiError, avatarSrc, fetchMe, geocodePreview, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
 import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
@@ -31,6 +35,7 @@ import {
   fetchSaves as apiFetchSaves,
   fetchCollections as apiFetchCollections,
   getApiUser,
+  apiSessionExpiresAt,
 
   health as apiHealth,
   login as apiLogin,
@@ -74,6 +79,7 @@ import {
   addHistory,
   addReview,
   getCurrentUser,
+  sessionExpiresAt,
   getHistory,
   getReviews,
   getSaves,
@@ -104,6 +110,7 @@ import {
   signInWithEmailAndPassword,
   sendEmailVerification,
   updateProfile,
+  signOut as firebaseSignOut,
 } from "firebase/auth";
 import { loginWithFirebaseToken } from "./lib/api";
 
@@ -269,12 +276,26 @@ function shouldExcludePlace(place: Place, allergies: string[], preference?: stri
 }
 
 
+/** Đọc phiên đã lưu khi mở web; quá 7 ngày thì xóa và bắt đăng nhập lại. */
+function restoreSession(useApi: boolean): User | null {
+  const stored = useApi ? getApiUser() : getCurrentUser();
+  const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+  if (stored && Date.now() < expiresAt) return stored;
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else {
+    signOut();
+  }
+  return null;
+}
+
 export default function App() {
   const [suggestedIds, setSuggestedIds] = useState<number[]>([]);
   const useApi = apiEnabled();
   
   const [apiError, setApiError] = useState("");
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => restoreSession(useApi));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
  useEffect(() => { if (!user || !useApi) { setAvatarUrl(null); return; }
@@ -341,7 +362,10 @@ export default function App() {
   const [contribMax, setContribMax] = useState("");
   const [contribNote, setContribNote] = useState("");
   const [contribMapsUrl, setContribMapsUrl] = useState("");
-  const [contribOffsetM, setContribOffsetM] = useState(200);
+  // Vị trí quán do người dùng ghim trên bản đồ (chính xác tới cửa quán)
+  const [contribPin, setContribPin] = useState<LatLng | null>(null);
+  const [contribPinHint, setContribPinHint] = useState<(LatLng & { zoom?: number }) | null>(null);
+  const [contribGeoBusy, setContribGeoBusy] = useState(false);
   const [contribMsg, setContribMsg] = useState("");
   const [contribBusy, setContribBusy] = useState(false);
   const [scannedDishes, setScannedDishes] = useState<ScannedDish[]>([]);
@@ -370,8 +394,6 @@ export default function App() {
   // const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
-    // true = lần tìm trước đã ra danh sách -> tin nhắn kế tiếp là một lần tìm mới
-  const searchDone = useRef(false);
   // tăng mỗi lần reset để buộc tính lại đường, kể cả khi quán đang chọn không đổi
   const [searchSeq, setSearchSeq] = useState(0);
 
@@ -428,7 +450,7 @@ const detailedPlaces = await Promise.all(
     await u.reload();                       // lấy trạng thái mới nhất từ Firebase
     if (!u.emailVerified) return;
     const stored = getApiUser() as { email_verified?: boolean } | null;
-    if (stored?.email_verified) return;     // đã đồng bộ rồi, khỏi gọi lại
+    if (!stored || stored.email_verified) return; // đã đăng xuất hoặc đã đồng bộ thì thôi
     const data = await loginWithFirebaseToken(await u.getIdToken(true));
     setUser(data.user);                     // JWT mới có ev = true, DB cập nhật = 1
   }
@@ -441,6 +463,22 @@ const detailedPlaces = await Promise.all(
     window.removeEventListener("focus", run);
   };
 }, [useApi]);
+
+  // Hết 7 ngày kể từ lúc đăng nhập thì tự đăng xuất, kể cả khi tab đang mở
+  useEffect(() => {
+    if (!user) return;
+    const check = () => {
+      const expiresAt = useApi ? apiSessionExpiresAt() : sessionExpiresAt();
+      if (Date.now() >= expiresAt) doLogout();
+    };
+    const left = (useApi ? apiSessionExpiresAt() : sessionExpiresAt()) - Date.now();
+    const timer = window.setTimeout(check, Math.max(0, left));
+    window.addEventListener("focus", check); // máy ngủ làm timer trễ
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [user, useApi]);
 
   useEffect(() => {
     if (!user) {
@@ -487,27 +525,38 @@ const detailedPlaces = await Promise.all(
   return Array.from(new Set([...fromSurvey, ...chatAllergies]));
 }, [pref.allergies, chatAllergies]);
 
-  const walkingSearch = !browsingDirectory && intent.distanceMode === "walking";
-  const [walkingResult, setWalkingResult] = useState<{ key: string; distances: Map<number, number> } | null>(null);
-  const walkingCandidates = useMemo(() => walkingSearch ? places.filter(p =>
-    p.campus === campus && (radius === null || haversine(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng) <= radius)
-  ) : [], [walkingSearch, places, campus, radius, userLoc.origin.lat, userLoc.origin.lng]);
-  const walkingKey = [userLoc.origin.lat, userLoc.origin.lng, ...walkingCandidates.map(p => [p.id,p.lat,p.lng].join(","))].join("|");
+  // Khoảng cách = quãng ĐI BỘ thật từ cổng gần nhất (hoặc GPS), 1 request cho cả danh sách.
+  // Chỉ dùng đường chim bay khi người dùng nói rõ "đường chim bay" (distanceMode = "radius").
+  const straightMode = !browsingDirectory && intent.distanceMode === "radius";
+  const [walk, setWalk] = useState<{ key: string; map: Map<number, WalkInfo> } | null>(null);
+  const [walkRetry, setWalkRetry] = useState(0);
+  const walkKey = useMemo(() => [
+    campus, userLoc.origin.source, userLoc.origin.lat, userLoc.origin.lng,
+    places.map((p) => `${p.id},${p.campus},${p.lat},${p.lng}`).join("|"),
+  ].join("#"), [campus, userLoc.origin.source, userLoc.origin.lat, userLoc.origin.lng, places]);
   useEffect(() => {
-    if (!walkingSearch) return;
     const controller = new AbortController();
-    const distances = new Map<number, number>();
-    async function loadDistances() {
-      for (const p of walkingCandidates) {
-        if (controller.signal.aborted) return;
-        const route = await fetchWalkingRoute(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng, controller.signal);
-        if (route) distances.set(p.id, route.distanceM);
+    const other: CampusId = campus === "q5" ? "lang" : "q5";
+    const otherGate = { lat: CAMPUSES[other].lat, lng: CAMPUSES[other].lng, source: "gate" as const, label: "" };
+    Promise.all([
+      fetchWalkDistances(campus, userLoc.origin, places.filter((p) => p.campus === campus), controller.signal),
+      // cơ sở còn lại (khi duyệt danh bạ tất cả cơ sở) tính từ cổng của chính cơ sở đó
+      fetchWalkDistances(other, otherGate, places.filter((p) => p.campus === other), controller.signal),
+    ]).then(([a, b]) => {
+      if (controller.signal.aborted) return;
+      setWalk({ key: walkKey, map: new Map([...b, ...a]) });
+      // mạng/OSRM/backend lỗi tạm thời -> thử lại (tối đa 3 lần, cách 10 giây)
+      if ([...a.values()].some((v) => v.kind === "straight") && walkRetry < 3) {
+        retryTimer = window.setTimeout(() => setWalkRetry((n) => n + 1), 10000);
       }
-      if (!controller.signal.aborted) setWalkingResult({ key: walkingKey, distances });
-    }
-    void loadDistances();
-    return () => controller.abort();
-  }, [walkingSearch, walkingKey, walkingCandidates, userLoc.origin.lat, userLoc.origin.lng]);
+    }).catch(() => {});
+    let retryTimer: number | undefined;
+    return () => { controller.abort(); window.clearTimeout(retryTimer); };
+  // walkKey đã gồm campus, origin và toạ độ các quán
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walkKey, walkRetry]);
+  useEffect(() => setWalkRetry(0), [walkKey]);
+  const walkMap = walk?.key === walkKey ? walk.map : null;
 
   const ratings = useMemo(() => {
         const m: Record<number, { avg: number; count: number }> = {};
@@ -525,6 +574,8 @@ const detailedPlaces = await Promise.all(
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
 
     const food = browsingDirectory ? "" : normalizeText(chatFilter.food);
+    // tên món nguyên văn (giữ dấu) để so khớp theo nguyên từ: "phở" ≠ "phô mai", "mì" ≠ "bánh mì"
+    const foodQ = browsingDirectory ? "" : (chatFilter.food || "").trim();
     const menuTerms = browsingDirectory || food || pendingAction ? [] : chatFilter.suggestedFoods.map(menuPhrase).filter(Boolean);
     const placeQ = browsingDirectory ? "" : normalizeText(chatFilter.place);
     const prefCmp = browsingDirectory ? null : comparePreference(pref, ratings);
@@ -534,13 +585,13 @@ const detailedPlaces = await Promise.all(
 
     const relevance = (p: Place) => {
       if (!food) return 0;
-      if ((p.dish_names ?? []).some((d) => normalizeText(d).includes(food))) return 3;
-      if (normalizeText(p.name).includes(food)) return 2;
-      if (normalizeText(p.cuisine).includes(food)) return 1;
+      if (anyDishMatches(foodQ, p.dish_names ?? [])) return 3;
+      if (dishMatches(foodQ, p.name)) return 2;
+      if (dishMatches(foodQ, p.cuisine)) return 1;
       return 0;
     };
 
-    const dishTerms = food ? [food] : menuTerms;
+    const dishTerms = food ? [foodQ] : menuTerms;
     const preference = browsingDirectory ? undefined : intent.preference;
     const usesDishPrice = !browsingDirectory && dishTerms.length > 0 &&
       (budgetMin !== null || budget !== null || sortBy !== "near");
@@ -554,8 +605,17 @@ const detailedPlaces = await Promise.all(
         ...p,
         price_min: serverOrder?.get(p.id)?.row.price_min ?? p.price_min,
         price_max: serverOrder?.get(p.id)?.row.price_max ?? p.price_max,
-        meters: walkingSearch ? (walkingResult?.key === walkingKey ? walkingResult.distances.get(p.id) ?? Infinity : Infinity)
-          : haversine(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng),
+        ...(() => {
+          const info = straightMode ? undefined : walkMap?.get(p.id);
+          return info
+            ? { meters: info.meters, distanceKind: info.kind, gateId: info.gateId }
+            : {
+                // chưa tải xong / chế độ chim bay: đường chim bay, đánh dấu rõ
+                meters: haversine(userLoc.origin.lat, userLoc.origin.lng, p.lat, p.lng),
+                distanceKind: "straight" as const,
+                gateId: null as string | null,
+              };
+        })(),
       }))
       .filter((p) => {
         if (!Number.isFinite(p.meters)) return false;
@@ -569,7 +629,7 @@ const detailedPlaces = await Promise.all(
           const activePref = browsingDirectory ? undefined : intent.preference;
           const matching = dishes.filter((d) => {
             if (isDishAllergic(d, allAllergies, activePref, placeIsVeg)) return false;
-            if (food && !normalizeText(d.name).includes(food)) return false;
+            if (food && !dishMatches(foodQ, d.name)) return false;
             if (budgetMin !== null || budget !== null) {
               if (d.price == null || d.price <= 0) return false;
               if (budgetMin !== null && d.price < budgetMin) return false;
@@ -642,10 +702,10 @@ const detailedPlaces = await Promise.all(
   matchedDish: matchedLabels.get(p.id),
   allergyWarning: serverOrder?.get(p.id)?.row.allergy_warning ?? null,
 }));
-  }, [walkingSearch, walkingKey, walkingResult, places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
+  }, [straightMode, walkMap, places, campus, budgetMin, budget, radius, onlySaved, saved, searchText, sortBy,
       browsingDirectory, directoryHistoryFilter, chatFilter, pendingAction, intent, userLoc.origin.lat, userLoc.origin.lng, allAllergies, serverResults, pref, ratings]);
 
-  const active: (Place & { meters: number }) | null =
+  const active: (Place & { meters: number; distanceKind?: WalkInfo["kind"]; gateId?: string | null }) | null =
     ranked.find((p) => p.id === activeId) ?? ranked[0] ?? null;
 
   useEffect(() => {
@@ -656,7 +716,9 @@ const detailedPlaces = await Promise.all(
       return;
     }
     let cancelled = false;
-    const origin = userLoc.origin;
+    // Chưa có GPS -> xuất phát từ cổng GẦN NHẤT của quán này (không phải cổng chính cố định)
+    const gate = userLoc.origin.source === "gate" ? gateById(active.gateId) : undefined;
+    const origin = gate ? { lat: gate.lat, lng: gate.lng } : userLoc.origin;
     setRouteLoading(true);
     setRouteError("");
     fetchWalkingRoute(origin.lat, origin.lng, active.lat, active.lng).then((r) => {
@@ -678,7 +740,7 @@ const detailedPlaces = await Promise.all(
     return () => {
       cancelled = true;
     };
-    }, [searchSeq, active?.id, campus, active?.lat, active?.lng, userLoc.origin.lat, userLoc.origin.lng]);
+    }, [searchSeq, active?.id, active?.gateId, campus, active?.lat, active?.lng, userLoc.origin.lat, userLoc.origin.lng, userLoc.origin.source]);
 
   useEffect(() => {
     const empty: ApiPlaceInfo = { dishes: [], menu_meta: null };
@@ -776,8 +838,10 @@ const detailedPlaces = await Promise.all(
   }
 
   function doLogout() {
-  if (useApi) logoutApi();
-  else signOut();
+  if (useApi) {
+    logoutApi();
+    void firebaseSignOut(fbAuth).catch(() => {});
+  } else signOut();
   setUser(null);
   setPref(DEFAULT_PREFERENCE);
   guestAnswers.current = null;
@@ -823,7 +887,6 @@ const detailedPlaces = await Promise.all(
             }]);
             return;
         }
-        searchDone.current = true;
         const ids = picks.map((s) => s.place.id);
         setSuggestedIds((prev) => [...new Set([...(opts?.reset ? [] : prev), ...ids])]);
         setActiveId(ids[0]);
@@ -840,7 +903,6 @@ const detailedPlaces = await Promise.all(
   /** Nút 🎲 chính: làm khảo sát trước, xong mới random dựa trên khảo sát mới. */
    /** Xoá lịch sử chat + chỉ đường của lần tìm trước. */
   function clearChatAndRoute() {
-    searchDone.current = false;
     setTurns((t) => t.slice(0, 1)); // giữ lời chào
     setSuggestedIds([]);
     setActiveId(null);
@@ -918,16 +980,7 @@ const detailedPlaces = await Promise.all(
       return;
     }
 
-    // Lần tìm trước đã xong -> bắt đầu sạch. Dị ứng đã nói trong chat được GIỮ lại.
-    const isNewSearch = searchDone.current && !continuesSearch(clean);
-    if (isNewSearch) {
-      clearChatAndRoute();
-      clearSearchContext();
-    }
-    // setState chưa có hiệu lực trong lượt này nên phải dùng biến cục bộ
     const requestId = ++chatRequestId.current;
-    const prevIntent: Intent = isNewSearch ? {} : intent;
-    const prevTurnCount = isNewSearch ? 0 : turnCount;
 
     setTurns((t) => [...t, { role: "user", text: clean }]);
     setDraft("");
@@ -935,26 +988,26 @@ const detailedPlaces = await Promise.all(
     try {
       if (useApi) {
         const result = await postChat(clean, {
-          budget_min: prevIntent.budgetMin,
-          budget_unlimited: prevIntent.budget === null && prevIntent.budgetMin == null,
-          radius_unlimited: prevIntent.radiusM === null,
-          budget_is_default: prevIntent.budgetIsDefault,
-          radius_is_default: prevIntent.radiusIsDefault,
-          distance_mode: prevIntent.distanceMode,
-          sort_order: prevIntent.sortOrder,
-          open_at: prevIntent.openAt,
-          preference: prevIntent.preference,
-          food_name: prevIntent.foodName,
-          place_name: prevIntent.placeName,
-          campus: prevIntent.campus,
-          budget: prevIntent.budget,
-          radius_m: prevIntent.radiusM,
-          suggested_foods: isNewSearch ? [] : chatFilter.suggestedFoods,
-          pending_action: isNewSearch ? null : pendingAction,
-          emotion: isNewSearch ? null : emotionCtx,
-          emotion_turn: isNewSearch ? undefined : emotionTurn,
-          turn_count: prevTurnCount,
-          allergies: isNewSearch ? mentionedAllergies : Array.from(new Set([...allAllergies, ...mentionedAllergies]))
+          budget_min: intent.budgetMin,
+          budget_unlimited: intent.budget === null && intent.budgetMin == null,
+          radius_unlimited: intent.radiusM === null,
+          budget_is_default: intent.budgetIsDefault,
+          radius_is_default: intent.radiusIsDefault,
+          distance_mode: intent.distanceMode,
+          sort_order: intent.sortOrder,
+          open_at: intent.openAt,
+          preference: intent.preference,
+          food_name: intent.foodName,
+          place_name: intent.placeName,
+          campus: intent.campus,
+          budget: intent.budget,
+          radius_m: intent.radiusM,
+          suggested_foods: chatFilter.suggestedFoods,
+          pending_action: pendingAction,
+          emotion: emotionCtx,
+          emotion_turn: emotionTurn,
+          turn_count: turnCount,
+          allergies: Array.from(new Set([...allAllergies, ...mentionedAllergies]))
         });
 
         if (requestId !== chatRequestId.current) return;
@@ -977,12 +1030,11 @@ const detailedPlaces = await Promise.all(
         setPendingAction(result.pending_action ?? null);
         setEmotionCtx(result.emotion ?? null);
         setEmotionTurn(result.emotion_turn);
-        setTurnCount(result.turn_count ?? prevTurnCount + 1);
+        setTurnCount(result.turn_count ?? turnCount + 1);
 
         setTurns((t) => [...t, { role: "bot", text: result.reply }]);
 
         if (result.ready) {
-          searchDone.current = true;
           applyIntent(nextIntent);
 
           const activeCampus = nextIntent.campus ?? campus;
@@ -1003,7 +1055,7 @@ const detailedPlaces = await Promise.all(
               place_name: nextIntent.placeName ?? null,
               preference: nextIntent.preference ?? null,
               allergies: mergedAllergies,
-              all_candidates: Boolean(result.suggested_foods?.length || nextIntent.preference || nextIntent.sortOrder || nextIntent.openAt != null || nextIntent.distanceMode === "walking"),
+              all_candidates: Boolean(result.suggested_foods?.length || nextIntent.preference || nextIntent.sortOrder || nextIntent.openAt != null),
             });
             if (requestId !== chatRequestId.current) return;
             setServerResults(rankedRes.places);
@@ -1022,7 +1074,7 @@ const detailedPlaces = await Promise.all(
         }
       } else {
         // Chế độ offline vẫn sử dụng Regex cũ.
-        const result = replyFor(clean, prevIntent);
+        const result = replyFor(clean, intent);
 
         setIntent(result.intent);
         setChatFilter({
@@ -1034,7 +1086,6 @@ const detailedPlaces = await Promise.all(
         setTurns((t) => [...t, { role: "bot", text: result.say }]);
 
         if (result.ready) {
-          searchDone.current = true;
           applyIntent(result.intent);
           setTurns((t) => [...t, { role: "bot", text: "Danh sách quán", list: true }]);
           setActiveId(null);
@@ -1068,22 +1119,45 @@ const detailedPlaces = await Promise.all(
   }
 
 
-  function defaultLatLng(campusId: CampusId, offsetM: number) {
-    const o = CAMPUSES[campusId];
-    const d = offsetM / 111320;
-    const ang = Math.random() * Math.PI * 2;
-    return {
-      lat: Number((o.lat + d * Math.cos(ang)).toFixed(6)),
-      lng: Number((o.lng + d * Math.sin(ang)).toFixed(6)),
-    };
-  }
-
   const locMsg = (r: { approx_location: boolean; location_source: string }) =>
-    r.location_source === "maps_link"
-      ? "Đã lấy vị trí chính xác từ link Google Maps. Quán chỉ hiện trong danh sách nếu nằm trong bán kính đang chọn."
-      : r.approx_location
-        ? "Vị trí chỉ định vị gần đúng. Hãy kiểm tra bằng link Google Maps hoặc dán link ghim của quán rồi gửi lại."
-        : "Đã định vị theo địa chỉ. Quán chỉ hiện trong danh sách nếu nằm trong bán kính đang chọn.";
+    r.location_source === "client"
+      ? "Đã lưu đúng vị trí bạn ghim."
+      : r.location_source === "maps_link"
+        ? "Đã lấy vị trí chính xác từ link Google Maps."
+        : "Đã định vị theo địa chỉ (chính xác tới số nhà).";
+
+  /** Định vị địa chỉ để xem trước; chỉ tự ghim khi chính xác tới số nhà. */
+  async function locateContribAddress() {
+    const address = contribAddress.trim();
+    if (address.length < 4) {
+      setContribMsg("Nhập địa chỉ trước khi tìm trên bản đồ.");
+      return;
+    }
+    setContribGeoBusy(true);
+    try {
+      const r = await geocodePreview(address, campus);
+      if (!r.found) {
+        setContribPinHint({ lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 });
+        setContribMsg("Không tìm thấy địa chỉ này gần trường — hãy ghim tay trên bản đồ.");
+      } else if (r.precision === "house") {
+        setContribPin({ lat: r.lat, lng: r.lng });
+        setContribPinHint({ lat: r.lat, lng: r.lng, zoom: 18 });
+        setContribMsg(`Đã tìm thấy: ${r.label}. Kiểm tra ghim có đúng cửa quán không, kéo để chỉnh nếu cần.`);
+      } else {
+        // chỉ tới đường/khu vực: KHÔNG tự ghim, đưa bản đồ tới gần đó để người dùng ghim
+        const hint = r.precision === "street" ? { lat: r.lat, lng: r.lng, zoom: 17 }
+          : { lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 };
+        setContribPinHint(hint);
+        setContribMsg(r.precision === "street"
+          ? "Địa chỉ chỉ định vị được tới tuyến đường — hãy bấm đúng cửa quán trên bản đồ."
+          : "Địa chỉ chỉ định vị được tới phường/quận (lệch nhiều) — hãy ghim tay trên bản đồ.");
+      }
+    } catch (e) {
+      setContribMsg(e instanceof Error ? e.message : "Không định vị được địa chỉ.");
+    } finally {
+      setContribGeoBusy(false);
+    }
+  }
 
     async function toggleSavedPlace(placeId: number) {
         if (!user) return;
@@ -1364,9 +1438,12 @@ const detailedPlaces = await Promise.all(
       setContribMsg("Giá max phải ≥ giá min.");
       return;
     }
+    if (!useApi && !contribPin) {
+      setContribMsg("Hãy ghim vị trí quán trên bản đồ trước khi lưu.");
+      return;
+    }
     setContribBusy(true);
     setContribMsg("");
-    const pos = defaultLatLng(campus, contribOffsetM);
     try {
       if (useApi) {
         const menuMeta = scanMeta
@@ -1376,10 +1453,12 @@ const detailedPlaces = await Promise.all(
             notes: scanMeta.notes.trim() || undefined,
           }
           : undefined;
-        // Không gửi lat/lng: server tự định vị theo địa chỉ (OpenStreetMap)
+        // Có ghim -> gửi toạ độ ghim (chính xác nhất). Không ghim -> server định vị theo link/địa chỉ,
+        // nếu chỉ chính xác tới đường/khu vực server trả 422 needs_pin để người dùng ghim.
         const payload = {
           name: contribName.trim(),
           campus,
+          ...(contribPin ? { lat: contribPin.lat, lng: contribPin.lng } : {}),
           maps_url: contribMapsUrl.trim() || undefined,
           price_min: pMin,
           price_max: pMax,
@@ -1426,8 +1505,8 @@ const detailedPlaces = await Promise.all(
         const list = addContribution({
           name: contribName.trim(),
           campus,
-          lat: pos.lat,
-          lng: pos.lng,
+          lat: contribPin!.lat,
+          lng: contribPin!.lng,
           price_min: pMin ?? 0,
           price_max: pMax ?? pMin ?? 0,
           cuisine: contribCuisine.trim(),
@@ -1455,12 +1534,20 @@ const detailedPlaces = await Promise.all(
         setContribMsg("Đã lưu quán.");
       }
       setContribName("");
+      setContribPin(null);
+      setContribPinHint(null);
       setContribNote("");
       setContribMapsUrl("");
       setContribMin("");
       setContribMax("");
       if (!useApi) setTab("list");
     } catch (err) {
+      const d = err instanceof ApiError ? (err.detail as { code?: string; lat?: number | null; lng?: number | null; precision?: string | null } | null) : null;
+      if (d?.code === "needs_pin") {
+        setContribPinHint(d.lat != null && d.lng != null && d.precision === "street"
+          ? { lat: d.lat, lng: d.lng, zoom: 17 }
+          : { lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 });
+      }
       setContribMsg(err instanceof Error ? err.message : "Lỗi gửi đóng góp");
     } finally {
       setContribBusy(false);
@@ -1550,7 +1637,7 @@ const detailedPlaces = await Promise.all(
             userAvatar={avatarUrl}
             onProfile={() => setScreen("profile")}
             turns={turns}
-            distanceStatus={walkingSearch ? (walkingResult?.key !== walkingKey ? "Đang tính đường đi bộ…" : walkingCandidates.length > walkingResult.distances.size ? "Một số quán chưa có dữ liệu đường đi bộ." : undefined) : undefined}
+            distanceStatus={straightMode ? "Đang tính theo đường chim bay." : !walkMap ? "Đang tính quãng đi bộ thật…" : ranked.some((p) => p.distanceKind === "straight") ? "Một số quán chưa tính được đường đi bộ — hiện đường chim bay (≈)." : undefined}
             results={ranked}
             ratings={ratings}
             onOpenPlace={(id, mode) => {
@@ -1913,6 +2000,20 @@ const detailedPlaces = await Promise.all(
                     />
                   </label>
                 )}
+                <div className="contrib-loc">
+                  <div className="row wrap" style={{ alignItems: "center", gap: 8 }}>
+                    <strong>Vị trí quán trên bản đồ{useApi ? " (khuyến nghị)" : " (bắt buộc)"}</strong>
+                    {useApi && (
+                      <button type="button" className="alley-btn" onClick={() => void locateContribAddress()} disabled={contribGeoBusy}>
+                        {contribGeoBusy ? "Đang tìm…" : "Tìm địa chỉ trên bản đồ"}
+                      </button>
+                    )}
+                    {contribPin && (
+                      <button type="button" className="alley-link" onClick={() => setContribPin(null)}>Bỏ ghim</button>
+                    )}
+                  </div>
+                  <LocationPicker campus={campus} value={contribPin} onChange={setContribPin} hint={contribPinHint} />
+                </div>
                 <label>
                   Giờ mở
                   <input
@@ -1947,20 +2048,7 @@ const detailedPlaces = await Promise.all(
                     />
                   </label>
                 </div>
-                {!useApi && (
-                  <label>
-                    Cách cổng ~ (m)
-                    <input
-                      className="field"
-                      type="number"
-                      min={50}
-                      max={1500}
-                      step={50}
-                      value={contribOffsetM}
-                      onChange={(e) => setContribOffsetM(Number(e.target.value) || 200)}
-                    />
-                  </label>
-                )}
+
                 <label>
                   Ghi chú
                   <input
