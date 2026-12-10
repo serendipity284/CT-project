@@ -10,6 +10,19 @@ const KINDS: { kind: Exclude<ReportKind, "confirm">; label: string; hint: string
   { kind: "other", label: "Khác", hint: "Mô tả ngắn chỗ sai" },
 ];
 
+const KIND_LABEL: Record<string, string> = {
+  approved: "Đã duyệt",
+  report: "Sửa theo báo sai",
+  menu: "Cập nhật menu",
+  edit: "Admin sửa",
+};
+
+/** "2026-12-10T..." -> "10/12" */
+function dayMonth(iso: string | null): string {
+  const m = iso ? /^\d{4}-(\d{2})-(\d{2})/.exec(iso) : null;
+  return m ? `${m[2]}/${m[1]}` : "";
+}
+
 /** "3 tháng trước", "hôm nay"... */
 function ago(iso: string | null): string | null {
   if (!iso) return null;
@@ -35,6 +48,7 @@ export function PlaceTrust({ placeId, loggedIn, isAdmin, onNeedLogin }: {
   const [detail, setDetail] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let dead = false;
@@ -76,8 +90,29 @@ export function PlaceTrust({ placeId, loggedIn, isAdmin, onNeedLogin }: {
   const reported = trust?.open_reports.reduce((n, r) => n + r.count, 0) ?? 0;
   const current = KINDS.find((k) => k.kind === kind)!;
 
+  const updates = trust?.updates ?? [];
   return (
     <div className="pt">
+      {updates.length > 0 && (
+        <div className="pt-updates" aria-label="Cập nhật gần đây">
+          <strong>🛠 Cập nhật gần đây</strong>
+          <ul>
+            {updates.slice(0, showAll ? 5 : 2).map((u, i) => (
+              <li key={i}>
+                <span className={`pt-kind is-${u.kind}`}>{KIND_LABEL[u.kind] ?? "Cập nhật"}</span>
+                <span className="pt-when">{dayMonth(u.created_at)}</span>
+                {u.summary}
+                {u.source && <span className="muted"> · theo {u.source.charAt(0).toLowerCase() + u.source.slice(1)}</span>}
+              </li>
+            ))}
+          </ul>
+          {updates.length > 2 && (
+            <button type="button" className="alley-link" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Thu gọn" : `Xem thêm ${Math.min(5, updates.length) - 2} cập nhật`}
+            </button>
+          )}
+        </div>
+      )}
       {trust && (
         <p className="pt-line">
           {trust.contributor && <span>Thêm bởi <b>{trust.contributor}</b></span>}

@@ -193,3 +193,57 @@
 .hx-contrib.cf .cf-shift .field { width: 8.5rem; flex: none; }
 .hx-contrib.cf .cf-shift { flex-wrap: nowrap; }
 .cf-dupe .alley-btn { align-self: flex-start; }
+
+/* ---------- Bổ sung menu cho quán có sẵn (trang quán) ---------- */
+.amp { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0.4rem 0; }
+.amp.cf-card { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+.cf-dupe-row .row { gap: 0.4rem; flex: none; }
+.amp.hx-contrib { padding: 1rem 1.1rem; border-radius: 1.1rem; background: #fff; }
+
+/* ---------- Quán bạn đã gửi ---------- */
+.cf-mine { padding: 0.6rem 0.9rem; border: 1px solid #eadfd3; border-radius: 0.9rem; background: #fff; }
+.cf-mine summary { cursor: pointer; font-weight: 700; color: var(--hx-brown); }
+.cf-mine ul { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.cf-st { display: inline-block; min-width: 5.5rem; margin-right: 0.5rem; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; text-align: center; }
+.cf-st.is-pending { background: #fef3c7; color: #92400e; }
+.cf-st.is-approved { background: #dcfce7; color: #166534; }
+.cf-st.is-rejected { background: #fee2e2; color: #991b1b; }
+.cf-st.is-hidden { background: #f1f1f1; color: #6b6b6b; }
+
+/* ---------- Trang Duyệt (admin) ---------- */
+.adm { display: flex; flex-direction: column; gap: 0.9rem; background: var(--hx-paper); color: var(--hx-ink); border-radius: 1.4rem; padding: 1.2rem 1.4rem; }
+.adm .section { color: var(--hx-brown); font-family: "Chakra Petch", var(--font); letter-spacing: 0.08em; text-transform: uppercase; margin: 0; }
+.adm-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.adm-tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; padding: 0.25rem; background: var(--hx-beige); border-radius: 999px; align-self: flex-start; }
+.adm-tabs button { border: 0; background: none; padding: 0.45rem 1rem; border-radius: 999px; font: 700 0.9rem var(--font); color: var(--hx-ink); cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
+.adm-tabs button.is-on { background: var(--hx-brown); color: #fff; }
+.adm-badge { display: inline-grid; place-items: center; min-width: 1.3rem; height: 1.3rem; padding: 0 0.35rem; margin-left: 0.35rem; border-radius: 999px; background: #c2410c; color: #fff; font-size: 0.72rem; font-weight: 800; }
+.adm-card { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1.1rem; background: #fff; border: 1px solid #eadfd3; border-radius: 1rem; }
+.adm-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8rem; flex-wrap: wrap; }
+.adm-title { font-size: 1.05rem; }
+.adm-tag { display: inline-block; margin-left: 0.5rem; padding: 0.1rem 0.55rem; border-radius: 999px; background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; font-size: 0.78rem; font-weight: 700; }
+.adm-tag.is-toxic { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.adm-dl { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.25rem 0.8rem; margin: 0; font-size: 0.92rem; }
+.adm-dl dt { color: #8d8174; font-weight: 600; }
+.adm-dl dd { margin: 0; overflow-wrap: anywhere; }
+.adm-dishes { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.9rem; }
+.adm-quote { margin: 0; padding: 0.5rem 0.8rem; border-left: 3px solid #e4d9cc; background: #fbf8f5; border-radius: 0 0.6rem 0.6rem 0; }
+.adm-edit { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem 0.9rem; padding: 0.7rem; background: #fbf8f5; border-radius: 0.8rem; }
+.adm-edit label, .adm-reject { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 700; font-size: 0.85rem; }
+.adm-card footer { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding-top: 0.5rem; border-top: 1px dashed #eadfd3; }
+.adm-danger { color: #b91c1c; border-color: #fca5a5; }
+.adm-plus { color: #166534; font-weight: 800; }
+.adm-upd { color: #92400e; font-weight: 800; }
+.adm-empty { margin: 0; padding: 1.2rem; text-align: center; color: #166534; background: #f0fdf4; border-radius: 1rem; font-weight: 600; }
+.hx-menu .adm-badge { margin-left: auto; }
+
+/* ---------- Thông báo "đã sửa gì" trên trang quán ---------- */
+.pt-updates { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem 0.8rem; border-radius: 0.8rem; background: #f0fdf4; border: 1px solid #bbf7d0; font-size: 0.88rem; }
+.pt-updates strong { color: #14532d; font-size: 0.9rem; }
+.pt-updates ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.pt-updates li { line-height: 1.45; }
+.pt-kind { display: inline-block; margin-right: 0.4rem; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: #dcfce7; color: #166534; }
+.pt-kind.is-report { background: #ffedd5; color: #9a3412; }
+.pt-kind.is-menu { background: #e0f2fe; color: #075985; }
+.pt-when { margin-right: 0.4rem; color: #6b5d50; font-weight: 600; }
+.pt-updates .alley-link { align-self: flex-start; }

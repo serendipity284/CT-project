@@ -300,8 +300,33 @@ export type DuplicateDetail = {
   candidates: { id: number; name: string; address: string; distance_m: number | null; reason: "same_name" | "same_spot" | "similar_name" }[];
 };
 
+/** Kiểm tra trùng sớm (bước 2 form đóng góp) */
+export type DuplicateCandidate = DuplicateDetail["candidates"][number] & { dish_count?: number };
+export async function checkDuplicate(b: { campus: string; name: string; lat?: number; lng?: number }) {
+  return req<{ candidates: DuplicateCandidate[]; can_force: boolean }>("/places/check-duplicate", {
+    method: "POST",
+    body: JSON.stringify(b),
+  });
+}
+
+/** Bổ sung thực đơn cho quán đã có (món trùng tên -> cập nhật giá) */
+export async function addPlaceMenu(placeId: number, dishes: ScannedDish[], menu_meta?: { phone?: string; notes?: string }) {
+  return req<{ ok: boolean; added: number; updated: number; unchanged: number }>(`/places/${placeId}/menu`, {
+    method: "POST",
+    body: JSON.stringify({ dishes, menu_meta }),
+  });
+}
+
 export type ReportKind = "confirm" | "closed" | "price" | "hours" | "location" | "menu" | "other";
+export type PlaceUpdate = {
+  kind: "approved" | "report" | "menu" | "edit";
+  summary: string;
+  source: string | null;
+  created_at: string | null;
+};
 export type PlaceTrust = {
+  /** admin đã sửa gì gần đây (90 ngày), mới nhất trước */
+  updates?: PlaceUpdate[];
   contributor: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -323,10 +348,15 @@ export async function reportPlace(placeId: number, kind: ReportKind, detail?: st
   });
 }
 
-export async function resolveReport(reportId: number, action: "dismiss" | "fixed" | "hide_place") {
+export async function resolveReport(
+  reportId: number,
+  action: "dismiss" | "fixed" | "hide_place",
+  /** "fixed" kèm sửa thông tin quán trong cùng 1 lần (bỏ trống = giữ nguyên) */
+  edits?: Partial<{ name: string; cuisine: string; address: string; hours: string; price_min: number; price_max: number; note: string }>,
+) {
   return req<{ ok: boolean; trust: PlaceTrust }>(`/reports/${reportId}/resolve`, {
     method: "POST",
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, edits: edits && Object.keys(edits).length ? edits : undefined }),
   });
 }
 
@@ -570,4 +600,61 @@ export const addCuratedReview = (b: {
 }) => req<{ ok: boolean; id: number }>("/curated-reviews", { method: "POST", body: JSON.stringify(b) });
 
 export const deleteCuratedReview = (id: number) =>
-    req<{ ok: boolean }>(`/curated-reviews/${id}`, { method: "DELETE" });
+    req<{ ok: boolean }>(`/curated-reviews/${id}`, { method: "DELETE" });
+
+// ---------------------------------------------------------------------------
+// Admin duyệt
+// ---------------------------------------------------------------------------
+export type AdminPendingPlace = {
+  id: number; name: string; campus: string; lat: number; lng: number;
+  price_min: number; price_max: number; cuisine: string; address: string; note: string | null;
+  hours: string | null; phone: string | null; menu_notes: string | null; created_at: string | null;
+  contributor: string | null; contributor_email: string | null;
+  dishes: ApiDish[];
+  duplicates: DuplicateDetail["candidates"];
+};
+export type AdminReport = {
+  id: number; kind: ReportKind; label: string; detail: string | null; created_at: string | null; author: string | null;
+  place_id: number; place_name: string; place_address: string; place_hours: string | null;
+  price_min: number; price_max: number; is_active: number;
+};
+export type AdminFlaggedReview = {
+  id: number; rating: number; body: string; moderation_status: "spam" | "toxic"; created_at: string | null;
+  author: string | null; place_id: number; place_name: string;
+};
+export type AdminMenuChange = {
+  id: number; place_id: number; place_name: string; created_at: string | null; author: string | null;
+  added: { id: number; name: string; price: number }[];
+  updated: { id: number; name: string; old_price: number | null; new_price: number | null }[];
+};
+export type AdminQueue = {
+  counts: { places: number; reports: number; reviews: number; menus: number };
+  places: AdminPendingPlace[];
+  reports: AdminReport[];
+  reviews: AdminFlaggedReview[];
+  menus: AdminMenuChange[];
+};
+
+export const fetchAdminQueue = () => req<AdminQueue>("/admin/queue");
+
+export const approvePlace = (id: number, edits: Partial<{
+  name: string; cuisine: string; address: string; hours: string; price_min: number; price_max: number; note: string;
+}> = {}) => req<{ ok: boolean }>(`/admin/places/${id}/approve`, { method: "POST", body: JSON.stringify(edits) });
+
+export const rejectPlace = (id: number, reason: string) =>
+  req<{ ok: boolean }>(`/admin/places/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+
+export const restoreReview = (id: number) =>
+  req<{ ok: boolean }>(`/admin/reviews/${id}/restore`, { method: "POST" });
+
+export const adminDeleteReview = (id: number) =>
+  req<{ ok: boolean }>(`/admin/reviews/${id}`, { method: "DELETE" });
+
+export const reviewMenuChange = (id: number, action: "accept" | "revert") =>
+  req<{ ok: boolean }>(`/admin/menu-changes/${id}/${action}`, { method: "POST" });
+
+export type MyContribution = {
+  id: number; name: string; campus: string; review_status: "pending" | "approved" | "rejected" | "hidden";
+  review_note: string | null; created_at: string | null; reviewed_at: string | null;
+};
+export const fetchMyContributions = () => req<MyContribution[]>("/places/mine");
