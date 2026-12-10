@@ -64,6 +64,12 @@ isAdmin: boolean; // user hiện tại có phải admin không (để hiển th�
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
 
+/** "2026-12-01" -> "01/12/2026" */
+function formatDate(iso: string): string {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
 function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolean }) {
     const [list, setList] = useState<CuratedReview[]>([]);
     const [source, setSource] = useState<ReviewSource>("google_maps");
@@ -71,7 +77,10 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
     const [rating, setRating] = useState("");
     const [body, setBody] = useState("");
     const [url, setUrl] = useState("");
+    const [reviewedAt, setReviewedAt] = useState(""); // YYYY-MM-DD, ngày đánh giá ở nguồn gốc
+    const [confirmId, setConfirmId] = useState<number | null>(null); // đánh giá đang chờ xác nhận xóa
     const [err, setErr] = useState("");
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
     const load = () => fetchCuratedReviews(placeId).then(setList).catch(() => setList([]));
     useEffect(() => { if (apiEnabled()) void load(); }, [placeId]);
@@ -86,8 +95,9 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
             await addCuratedReview({
                 place_id: placeId, source, author_name: author.trim() || undefined,
                 rating: rating ? Number(rating) : null, body: body.trim(), source_url: url.trim() || undefined,
+                reviewed_at: reviewedAt || undefined,
             });
-            setBody(""); setAuthor(""); setRating(""); setUrl("");
+            setBody(""); setAuthor(""); setRating(""); setUrl(""); setReviewedAt("");
             await load();
         } catch (e) { setErr(e instanceof Error ? e.message : "Lỗi"); }
     }
@@ -100,12 +110,25 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
                     <span className="chip" style={{ minHeight: 0, padding: "1px 8px", fontSize: 11, marginRight: 8 }}>
                         {SOURCE_LABEL[r.source]}
                     </span>
-                    <strong>{r.author_name}</strong>{r.rating ? ` · ${r.rating}/5` : ""} — {r.body}
+                    <strong>{r.author_name}</strong>{r.rating ? ` · ${r.rating}/5` : ""}
+                    {r.reviewed_at && <span className="muted"> · {formatDate(r.reviewed_at)}</span>} — {r.body}
                     {r.source_url && <> <a target="_blank" rel="noreferrer" href={r.source_url}>(nguồn)</a></>}
-                    {isAdmin && (
+                    {isAdmin && (confirmId === r.id ? (
+                        <span className="hx-confirm" role="alertdialog" aria-label="Xác nhận xóa">
+                            Xóa đánh giá này? Không khôi phục được.
+                            <button type="button" className="alley-btn"
+                                onClick={async () => {
+                                    try { await deleteCuratedReview(r.id); await load(); }
+                                    catch (e) { setErr(e instanceof Error ? e.message : "Không xóa được"); }
+                                    finally { setConfirmId(null); }
+                                }}>Xóa</button>
+                            <button type="button" className="alley-link"
+                                onClick={() => setConfirmId(null)}>Hủy</button>
+                        </span>
+                    ) : (
                         <button type="button" className="alley-link" style={{ marginLeft: 8 }}
-                            onClick={async () => { await deleteCuratedReview(r.id); await load(); }}>Xóa</button>
-                    )}
+                            onClick={() => setConfirmId(r.id)}>Xóa</button>
+                    ))}
                 </p>
             ))}
             {isAdmin && (
@@ -116,6 +139,11 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
                     <input className="field" placeholder="Tên người đánh giá" value={author} onChange={(e) => setAuthor(e.target.value)} />
                     <input className="field" type="number" min={1} max={5} placeholder="Số sao (tùy chọn)" value={rating} onChange={(e) => setRating(e.target.value)} />
                     <input className="field" placeholder="Link nguồn (tùy chọn)" value={url} onChange={(e) => setUrl(e.target.value)} />
+                    <label className="hx-date-field">
+                        Ngày đánh giá trên nguồn (tùy chọn)
+                        <input className="field" type="date" max={today} value={reviewedAt}
+                            onChange={(e) => setReviewedAt(e.target.value)} />
+                    </label>
                     <input className="field" required minLength={2} placeholder="Nội dung đánh giá" value={body} onChange={(e) => setBody(e.target.value)} />
                     {err && <p className="error">{err}</p>}
                     <button className="btn-primary" type="submit">Thêm đánh giá</button>

@@ -555,3 +555,6 @@
 .hx-chip.is-idea { background: #f0fdf4; border-color: #86efac; color: #14532d; }
 .hx-chip .hx-chip-pick { width: auto; height: auto; padding: 0; border-radius: 0; font: inherit; color: inherit; background: none; }
 .hx-chip .hx-chip-pick:hover { background: none; text-decoration: underline; }
+/* đánh giá tổng hợp: hỏi xác nhận trước khi xóa + ô ngày */
+.hx-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: 0.6rem; padding: 0.25rem 0.6rem; border-radius: 0.6rem; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; font-size: 0.85rem; font-weight: 600; }
+.hx-date-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--hx-ink); }
