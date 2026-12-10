@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
+import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowLeft, X } from "lucide-react";
 import { CampusMap } from "./CampusMap";
 import { CAMPUSES, gateById, walkMinutes, type CampusId } from "../lib/campuses";
 import { distanceLabel } from "../lib/walking";
@@ -8,6 +8,7 @@ import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
 import { apiEnabled, fetchGoogleReviews } from "../lib/api";
 import AlleyDirections from "./AlleyDirections";
+import { PlaceTrust } from "./PlaceTrust";
 import AlleyContribute from "./AlleyContribute";
 import type { Directions } from "../lib/alleyApi";
 import { getApiUser } from "../lib/api";
@@ -20,6 +21,18 @@ import {
 } from "../lib/api";
 
 export type PlaceMode = "detail" | "route";
+
+/** Bản đồ lỗi (mất mạng, server tile sập) thì chỉ ô bản đồ báo lỗi, không làm trắng cả app */
+export class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(err: unknown) { console.warn("[CampusMap]", err); }
+  render() {
+    return this.state.failed
+      ? <p className="hx-muted" style={{ padding: "1rem" }}>Không tải được bản đồ. Bạn dùng các link Google Maps bên dưới nhé.</p>
+      : this.props.children;
+  }
+}
 
 type Props = {
   mode: PlaceMode;
@@ -43,6 +56,8 @@ type Props = {
   saved: boolean;
   canSave: boolean;          // đã đăng nhập chưa
   onToggleSave: () => void;
+  /** "panel": khung chi tiết bên phải khung chat (desktop), không có header riêng */
+  variant?: "page" | "panel";
     onNeedLogin: () => void;
 isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
 };
@@ -112,7 +127,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page"
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -128,16 +143,19 @@ export function PlacePage({
     const all = [...s1, ...s2];
     return all.length >= 2 ? all : route.coords;
   }, [alley, route.coords]);
+  const panel = variant === "panel";
   return (
-    <div className="hx-app">
-      <header className="hx-header">
-        <h1 className="hx-logo">HCMUS ĂN GÌ</h1>
-      </header>
+    <div className={panel ? "hx-side" : "hx-app"} role={panel ? "complementary" : undefined} aria-label={panel ? `Thông tin ${place.name}` : undefined}>
+      {!panel && (
+        <header className="hx-header">
+          <h1 className="hx-logo">HCMUS ĂN GÌ</h1>
+        </header>
+      )}
 
       <div className="hx-page">
               <div className="hx-page-bar">
-                  <button type="button" className="hx-back-btn" onClick={onBack}>
-                      <ArrowLeft size={18} /> Quay lại
+                  <button type="button" className="hx-back-btn" onClick={onBack} title={panel ? "Đóng (Esc)" : undefined}>
+                      {panel ? <><X size={18} /> Đóng</> : <><ArrowLeft size={18} /> Quay lại</>}
                   </button>
                   <h2 className="hx-page-title">{place.name}</h2>
 
@@ -172,6 +190,9 @@ export function PlacePage({
               </span>
                       </p>
             {info}
+            {apiEnabled() && (
+              <PlaceTrust placeId={place.id} loggedIn={canSave} isAdmin={isAdmin} onNeedLogin={onNeedLogin} />
+            )}
             <h3 className="hx-page-h3">Đánh giá</h3>
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}
             {reviews.slice(0, 10).map((r) => (
@@ -218,13 +239,15 @@ export function PlacePage({
             {loc.status === "gps" && <button type="button" className="alley-link" onClick={loc.reset}>Về cổng trường</button>}
           </div>
             <div className="hx-bigmap">
-              <CampusMap
-                campus={campus}
-                places={[place]}
-                activeId={place.id}
-                routeCoords={mapCoords}
-                onPick={() => {}}
-              />
+              <MapBoundary key={place.id}>
+                <CampusMap
+                  campus={campus}
+                  places={[place]}
+                  activeId={place.id}
+                  routeCoords={mapCoords}
+                  onPick={() => {}}
+                />
+              </MapBoundary>
             </div>
             {apiEnabled() && (
               <>
@@ -339,4 +362,4 @@ function QuickReviewBox({
       )}
     </form>
   );
-}
+}

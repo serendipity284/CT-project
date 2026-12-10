@@ -8,13 +8,16 @@ type Props = {
   activeId: number | null;
   routeCoords: [number, number][];
   onPick: (id: number) => void;
+  /** "overview": bản đồ tổng nhiều quán — không vẽ đường, chỉ canh khung khi danh sách quán đổi */
+  mode?: "route" | "overview";
 };
 
-export function CampusMap({ campus, places, activeId, routeCoords, onPick }: Props) {
+export function CampusMap({ campus, places, activeId, routeCoords, onPick, mode = "route" }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ draw: () => void } | null>(null);
-  const propsRef = useRef({ campus, places, activeId, routeCoords, onPick });
-  propsRef.current = { campus, places, activeId, routeCoords, onPick };
+  const propsRef = useRef({ campus, places, activeId, routeCoords, onPick, mode });
+  propsRef.current = { campus, places, activeId, routeCoords, onPick, mode };
+  const lastFit = useRef("");
 
   useEffect(() => {
     let dead = false;
@@ -55,18 +58,25 @@ export function CampusMap({ campus, places, activeId, routeCoords, onPick }: Pro
             .setLngLat([gateOrigin.lng, gateOrigin.lat])
             .addTo(map),
         );
-        for (const p of list) {
+        const numbered = propsRef.current.mode === "overview";
+        const m = map;
+        list.forEach((p, i) => {
           const el = document.createElement("button");
           el.type = "button";
           el.className = "food-pin" + (p.id === aid ? " is-active" : "");
-          el.textContent = p.cuisine.slice(0, 1);
+          // bản đồ tổng: số thứ tự khớp với thẻ trong danh sách; 1 quán: chữ đầu loại món như cũ
+          el.textContent = numbered ? String(i + 1) : p.cuisine.slice(0, 1);
+          el.title = `${numbered ? `${i + 1}. ` : ""}${p.name} · ${p.cuisine}`;
+          el.setAttribute("aria-label", el.title);
+          if (p.id === aid) el.style.zIndex = "2"; // ghim đang chọn nổi lên trên các ghim chồng nhau
           el.addEventListener("click", () => pick(p.id));
           markers.push(
-            new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map),
+            new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(m),
           );
-        }
+        });
+        const overview = propsRef.current.mode === "overview";
         const active = list.find((p) => p.id === aid) ?? null;
-        const coords =
+        const coords = overview ? [] :
           path.length >= 2
             ? path
             : active
@@ -92,7 +102,19 @@ export function CampusMap({ campus, places, activeId, routeCoords, onPick }: Pro
           });
         } else src.setData(line);
 
-        if (coords.length >= 2) {
+        if (overview) {
+          // chỉ canh khung khi danh sách quán đổi (rê chuột đổi quán sáng không làm bản đồ nhảy)
+          const key = cId + ":" + list.map((p) => p.id).join(",");
+          if (key !== lastFit.current && list.length) {
+            lastFit.current = key;
+            const lngs = [gateOrigin.lng, ...list.map((p) => p.lng)];
+            const lats = [gateOrigin.lat, ...list.map((p) => p.lat)];
+            map.fitBounds(
+              [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+              { padding: 50, pitch: 40, duration: 600, maxZoom: 17 },
+            );
+          }
+        } else if (coords.length >= 2) {
           let minLng = coords[0]![0],
             maxLng = coords[0]![0],
             minLat = coords[0]![1],

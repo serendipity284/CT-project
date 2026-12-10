@@ -132,6 +132,21 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
   cách viết trong câu. Không liệt kê món người dùng chán, muốn tránh hoặc chỉ nhắc để so sánh.
   Nếu không đề xuất món cụ thể, trả danh sách rỗng. Với intent khác, để reply là null.
 
+## NHỜ GỢI Ý MÓN (không kèm cảm xúc)
+- Khi người dùng nhờ gợi ý MÓN ĂN ("gợi ý cho tôi 5 món khác", "nên ăn gì", "đổi món khác đi", "có món nào ngon không"):
+  wants_dish_ideas = true, dish_count = số món người dùng nêu (không nêu -> null), intent = "recommendation".
+- suggested_foods: liệt kê đúng số món đó (mặc định 5) là TÊN MÓN CỤ THỂ, phổ biến ở quán bình dân sinh viên
+  (vd "phở bò", "bún bò Huế", "hủ tiếu", "bánh mì", "mì xào"). Mỗi món khác loại nhau.
+- TUYỆT ĐỐI không đề xuất món chứa thứ người dùng dị ứng / kiêng (xem allergies trong tin nhắn và ngữ cảnh),
+  không đề xuất lại món người dùng vừa chán, vừa tìm hoặc muốn tránh. Dị ứng "cơm" -> không có cơm tấm, cơm gà...
+- food_name = null (món đề xuất KHÔNG phải món người dùng chọn). reply = null (backend tự viết câu trả lời).
+- Trường hợp có cảm xúc ("buồn quá, ăn gì") vẫn theo phần NHẬN DIỆN CẢM XÚC, wants_dish_ideas = false.
+
+## SỐ QUÁN MUỐN XEM (result_limit)
+- Người dùng giới hạn số QUÁN hiện ra: "chỉ 5 quán thôi", "gợi ý còn lại 5 quán", "top 3 quán", "cho mình 4 quán",
+  "nhiều quá, 5 quán thôi" -> result_limit = số đó, intent = "refine_search". Không nhắc -> null.
+- Phân biệt với SỐ MÓN ("gợi ý 5 món" -> dish_count, không phải result_limit) và "quận 5" (cơ sở, không phải số quán).
+
 ## ĐIỀU KIỆN TÌM KIẾM
 - Nếu người dùng đưa ra nhiều món thay thế nhau, liệt kê các món trong food_options và để food_name null.
 - sort_order chỉ điền khi có yêu cầu xếp theo giá tăng, giảm hoặc gần nhất.
@@ -248,17 +263,26 @@ _ALLERGY_PATTERNS = [
     r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
     r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
 ]
+# Cắt mệnh đề dị ứng tại từ nối / điều kiện tìm kiếm: "dị ứng tôm nhưng muốn ăn bún" -> "tôm"
+_ALLERGY_STOP = re.compile(r"\s+(?:nhưng|mà|trong|ở|tại|tìm|muốn|thèm|dưới|trên|gần|quanh)(?:\s|$).*")
+# Không phải nguyên liệu: vị, chế độ ăn, bữa ăn ("không ăn cay", "không ăn chay", "k ăn sáng")
+_NOT_ALLERGEN = {"cay", "chay", "mặn", "ngọt", "sáng", "trưa", "tối", "khuya", "xa", "nhiều",
+                 "đồ chay", "đồ mặn", "món chay", "món mặn"}
+
 
 def _extract_allergies_fallback(text: str) -> list[str]:
+    """Lưới an toàn bắt dị ứng bằng regex (dùng cho cả nhánh Gemini lẫn nhánh regex của /chat)."""
     low = text.lower()
     found: list[str] = []
     for pat in _ALLERGY_PATTERNS:
         for m in re.finditer(pat, low):
-            chunk = m.group(1).strip()
+            chunk = _ALLERGY_STOP.sub("", " " + m.group(1)).strip()
             # Tách theo "và", "với", ",", "/"
-            parts = re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", chunk)
-            for p in parts:
+            for p in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", chunk):
                 p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", p).strip()
+                # "tránh xa trường", "không ăn ở quán đông" -> không phải nguyên liệu
+                if p in _NOT_ALLERGEN or (p.split() or [""])[0] in {"xa", "ở", "tại"}:
+                    continue
                 if 1 <= len(p) <= 30 and p not in found:
                     found.append(p)
     return found

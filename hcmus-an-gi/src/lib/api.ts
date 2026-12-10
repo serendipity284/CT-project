@@ -72,6 +72,7 @@ export type ApiPlace = {
   hours: string;
   meters?: number;
   dish_names?: string[];
+  note?: string | null;
 };
 
 export type ApiUser = { id: string; email: string; name: string };
@@ -143,6 +144,19 @@ export function apiSessionExpiresAt(): number {
   } catch {
     return 0;
   }
+}
+
+/** Điểm trung bình mỗi quán (chỉ review sạch, mỗi người 1 review) */
+export async function fetchReviewSummary() {
+  const raw = await req<Record<string, { avg: number; count: number }>>("/reviews/summary");
+  const out: Record<number, { avg: number; count: number }> = {};
+  for (const [k, v] of Object.entries(raw)) out[Number(k)] = v;
+  return out;
+}
+
+/** Thực đơn mọi quán của 1 cơ sở trong 1 request */
+export async function fetchMenus(campus: string) {
+  return req<Record<string, ApiDish[]>>(`/places/menus?campus=${encodeURIComponent(campus)}`);
 }
 
 export async function fetchReviews(placeId?: number) {
@@ -249,6 +263,8 @@ export async function postChat(
     open_at?: number | null;
     pending_action?: PendingChatAction;
     suggested_foods?: string[];
+    /** "chỉ 5 quán thôi" -> số quán tối đa hiện ra; null = lượt này không nhắc */
+    result_limit?: number | null;
     emotion?: EmotionContext;
     emotion_turn?: number;
     turn_count?: number;
@@ -272,7 +288,47 @@ export type ContributeBody = {
   hours: string;
   note?: string;
   menu_meta?: { phone?: string | null; hours?: string | null; notes?: string | null };
+  /** đã xác nhận "không phải quán trùng" sau cảnh báo của server */
+  force?: boolean;
 };
+
+/** 409 khi đóng góp quán nghi trùng */
+export type DuplicateDetail = {
+  code: "duplicate";
+  message: string;
+  can_force: boolean;
+  candidates: { id: number; name: string; address: string; distance_m: number | null; reason: "same_name" | "same_spot" | "similar_name" }[];
+};
+
+export type ReportKind = "confirm" | "closed" | "price" | "hours" | "location" | "menu" | "other";
+export type PlaceTrust = {
+  contributor: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  confirmations: number;
+  last_confirmed_at: string | null;
+  open_reports: { kind: ReportKind; label: string; count: number }[];
+  /** chỉ admin */
+  reports?: { id: number; kind: ReportKind; label: string; detail: string | null; author: string | null; created_at: string | null }[];
+};
+
+export async function fetchPlaceTrust(placeId: number) {
+  return req<PlaceTrust>(`/places/${placeId}/trust`);
+}
+
+export async function reportPlace(placeId: number, kind: ReportKind, detail?: string) {
+  return req<{ ok: boolean; trust: PlaceTrust }>(`/places/${placeId}/reports`, {
+    method: "POST",
+    body: JSON.stringify({ kind, detail: detail || undefined }),
+  });
+}
+
+export async function resolveReport(reportId: number, action: "dismiss" | "fixed" | "hide_place") {
+  return req<{ ok: boolean; trust: PlaceTrust }>(`/reports/${reportId}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  });
+}
 
 export async function contributePlace(body: ContributeBody) {
   return req<{ ok: boolean; id: number; lat: number; lng: number; approx_location: boolean; location_source: string; rate_limit?: unknown }>("/places/contribute", {
@@ -297,6 +353,7 @@ export type ScanResult = {
   phone?: string | null;
   hours?: string | null;
   address_hint?: string | null;
+  cuisine_hint?: string | null;
   dishes: ScannedDish[];
   notes?: string[];
   raw_notes?: string | null;
@@ -511,4 +568,4 @@ export const addCuratedReview = (b: {
 }) => req<{ ok: boolean; id: number }>("/curated-reviews", { method: "POST", body: JSON.stringify(b) });
 
 export const deleteCuratedReview = (id: number) =>
-    req<{ ok: boolean }>(`/curated-reviews/${id}`, { method: "DELETE" });
+    req<{ ok: boolean }>(`/curated-reviews/${id}`, { method: "DELETE" });
