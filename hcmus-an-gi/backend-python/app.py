@@ -1069,6 +1069,9 @@ def walking_distances(body: DistancesIn):
 
 ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
 
+def is_admin(user: dict) -> bool:
+    return bool(user.get("ev")) and str(user.get("email", "")).lower() in ADMIN_EMAILS
+
 def admin_user(user: dict = Depends(verified_user)) -> dict:
     if user["email"].lower() not in ADMIN_EMAILS:
         raise HTTPException(403, "Chi admin moi duoc thao tac")
@@ -2210,7 +2213,7 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
         conn = get_conn()
         cur = conn.cursor(dictionary=True)
         try:
-            msg = check_rate_db(cur, user["id"], ip)
+            msg = None if is_admin(user) else check_rate_db(cur, user["id"], ip)  # admin: không giới hạn
             if msg:
                 raise HTTPException(429, msg)
 
@@ -2310,7 +2313,7 @@ async def menu_scan(
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     if not ip and request.client:
         ip = request.client.host
-    ok, msg = _scan_allowed(user["id"])
+    ok, msg = (True, "") if is_admin(user) else _scan_allowed(user["id"])  # admin: không giới hạn
     if not ok:
         raise HTTPException(429, msg)
 
@@ -2460,7 +2463,7 @@ def add_menu(
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
     try:
-        msg = check_rate_db(cur, user["id"], ip)
+        msg = None if is_admin(user) else check_rate_db(cur, user["id"], ip)  # admin: không giới hạn
         if msg:
             raise HTTPException(429, msg)
         cur.execute("SELECT id, phone, menu_notes, review_status FROM places WHERE id=%s "
