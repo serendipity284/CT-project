@@ -386,21 +386,31 @@ function MenuChangeCard({ m, onDone, onOpenPlace }: { m: AdminMenuChange; onDone
       <header>
         <div>
           <strong className="adm-title">{m.place_name}</strong>
-          <span className="muted"> · +{m.added.length} món mới, {m.updated.length} món đổi giá</span>
+          <span className="muted"> · {[
+            m.added.length && `+${m.added.length} món mới`,
+            m.updated.filter((d) => !d.deleted).length && `${m.updated.filter((d) => !d.deleted).length} món sửa`,
+            m.updated.filter((d) => d.deleted).length && `${m.updated.filter((d) => d.deleted).length} món xóa`,
+          ].filter(Boolean).join(", ")}</span>
         </div>
         <span className="muted">{m.author ?? "Ẩn danh"} · {ago(m.created_at)}</span>
       </header>
       <ul className="adm-dishes">
         {m.added.map((d) => <li key={`a${d.id}`}><span className="adm-plus">+</span> {d.name} — {d.price ? vndShort(d.price) : "chưa rõ giá"}</li>)}
-        {m.updated.map((d) => (
-          <li key={`u${d.id}`}><span className="adm-upd">~</span> {d.name}: {d.old_price ? vndShort(d.old_price) : "?"} → <b>{d.new_price ? vndShort(d.new_price) : "?"}</b></li>
+        {m.updated.map((d) => d.deleted ? (
+          <li key={`u${d.id}`}><span className="adm-del">−</span> <s>{d.name}</s> — xóa khỏi menu</li>
+        ) : (
+          <li key={`u${d.id}`}>
+            <span className="adm-upd">~</span>{" "}
+            {d.old_name ? <><s>{d.old_name}</s> → <b>{d.name}</b></> : d.name}
+            {d.old_price !== d.new_price && <>: {d.old_price ? vndShort(d.old_price) : "?"} → <b>{d.new_price ? vndShort(d.new_price) : "?"}</b></>}
+          </li>
         ))}
       </ul>
       {err && <p className="error">{err}</p>}
       <footer className="row wrap">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void run("accept")}>✓ Giữ thay đổi</button>
         <button type="button" className="chip" disabled={busy} onClick={() => onOpenPlace(m.place_id)}>Mở quán</button>
-        <ConfirmButton label="↶ Hoàn tác" ask="Xóa món vừa thêm và trả lại giá cũ?" danger disabled={busy}
+        <ConfirmButton label="↶ Hoàn tác" ask="Xóa món vừa thêm, trả lại tên / giá cũ và hiện lại món bị xóa?" danger disabled={busy}
           onConfirm={() => void run("revert")} />
       </footer>
     </article>

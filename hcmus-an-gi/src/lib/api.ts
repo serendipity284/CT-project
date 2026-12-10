@@ -310,10 +310,16 @@ export async function checkDuplicate(b: { campus: string; name: string; lat?: nu
 }
 
 /** Bổ sung thực đơn cho quán đã có (món trùng tên -> cập nhật giá) */
-export async function addPlaceMenu(placeId: number, dishes: ScannedDish[], menu_meta?: { phone?: string; notes?: string }) {
-  return req<{ ok: boolean; added: number; updated: number; unchanged: number }>(`/places/${placeId}/menu`, {
+/** Bổ sung / sửa / xóa món của quán đã có. Món có `id` = sửa món đó; `deleteIds` = bỏ món khỏi menu. */
+export async function addPlaceMenu(
+  placeId: number,
+  dishes: (ScannedDish & { id?: number; ingredients?: string[] })[],
+  menu_meta?: { phone?: string; notes?: string },
+  deleteIds: number[] = [],
+) {
+  return req<{ ok: boolean; added: number; updated: number; deleted: number; unchanged: number }>(`/places/${placeId}/menu`, {
     method: "POST",
-    body: JSON.stringify({ dishes, menu_meta }),
+    body: JSON.stringify({ dishes, menu_meta, delete_ids: deleteIds }),
   });
 }
 
@@ -625,7 +631,13 @@ export type AdminFlaggedReview = {
 export type AdminMenuChange = {
   id: number; place_id: number; place_name: string; created_at: string | null; author: string | null;
   added: { id: number; name: string; price: number }[];
-  updated: { id: number; name: string; old_price: number | null; new_price: number | null }[];
+  updated: {
+    id: number; name: string; old_price: number | null; new_price: number | null;
+    /** có = món bị đổi tên */
+    old_name?: string;
+    /** true = món bị xóa khỏi menu */
+    deleted?: boolean;
+  }[];
 };
 export type AdminQueue = {
   counts: { places: number; reports: number; reviews: number; menus: number };

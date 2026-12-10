@@ -98,7 +98,7 @@ class FakeCursor:
             self._rows = [{"avg": 4.5, "n": 2}]
         elif s.startswith("DELETE"):
             self.db.setdefault("deletes", []).append((s, params))
-        elif s.startswith("SELECT id, name, price FROM dishes"):
+        elif s.startswith(("SELECT id, name, price FROM dishes", "SELECT id, name, price, ingredients, is_available FROM dishes")):
             self._rows = [{"id": 10, "name": "Cơm sườn", "price": 30000}]
         elif s.startswith("SELECT MIN(price)"):
             self._rows = [{"lo": 30000, "hi": 50000}]
@@ -242,7 +242,7 @@ def test_add_menu_merges_by_name(api):
         {"name": "  ", "price": 10000},                # dòng trống -> bỏ
     ], "menu_meta": {"phone": "0909"}})
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "added": 1, "updated": 1, "unchanged": 0}
+    assert r.json() == {"ok": True, "added": 1, "updated": 1, "deleted": 0, "unchanged": 0}
     assert len(db["dishes"]) == 1 and db["dishes"][0][1] == "Cơm gà xối mỡ"
     ups = [u for u, _ in db["updates"]]
     assert any(u.startswith("UPDATE dishes SET price=") for u in ups)
@@ -270,6 +270,30 @@ def test_add_menu_logs_change_for_admin(api):
     added_ids, updated = db["menu_change"][2], db["menu_change"][3]
     assert len(json.loads(added_ids)) == 1
     assert json.loads(updated)[0]["old_price"] == 30000
+
+
+def test_edit_and_delete_existing_dish(api):
+    client, db = api
+    r = client.post("/places/1/menu", json={"dishes": [{"id": 10, "name": "Cơm sườn bì", "price": 32000}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["updated"] == 1 and r.json()["added"] == 0
+    sql, params = next((u, p) for u, p in db["updates"] if u.startswith("UPDATE dishes SET"))
+    assert "price=%s" in sql and "name=%s" in sql and 32000 in params and "Cơm sườn bì" in params
+    item = json.loads(db["menu_change"][3])[0]
+    assert item["old_name"] == "Cơm sườn" and item["name"] == "Cơm sườn bì" and item["old_price"] == 30000
+
+    r = client.post("/places/1/menu", json={"delete_ids": [10]})
+    assert r.status_code == 200, r.text
+    assert r.json()["deleted"] == 1
+    assert any(u.startswith("UPDATE dishes SET is_available=0") and p == (10, 1) for u, p in db["updates"])
+    assert json.loads(db["menu_change"][3])[0]["deleted"] is True
+
+
+def test_edit_delete_rejects_foreign_or_empty(api):
+    client, _ = api
+    assert client.post("/places/1/menu", json={"delete_ids": [999]}).status_code == 404
+    assert client.post("/places/1/menu", json={"dishes": [{"id": 999, "name": "X"}]}).status_code == 404
+    assert client.post("/places/1/menu", json={"dishes": [], "delete_ids": []}).status_code == 400
 
 
 @pytest.fixture()

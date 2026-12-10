@@ -208,3 +208,17 @@ Kết quả: **1282 passed** (`pytest -m "not gemini"`, chạy trên Windows), *
 | Nhánh dự phòng gửi câu tiếng Việt có "á", "è", "ô"… đi dịch như tiếng Anh ("tránh mè nha" → "tránh mẹ nha") | Nhận dấu bằng NFD thay cho khoảng `[ạ-ỹ]` (`translation.py`) |
 
 Chạy lại nhanh trên Windows: bấm đúp `backend-python/run_tests_gemini.bat` (Gemini thật, ~13 phút) hoặc `run_tests_offline.bat`; kết quả ghi vào `test_results_*.txt`.
+
+---
+
+## 8. Đợt sửa 11/12/2026: "Bổ sung menu" sửa / xóa được món đang có
+
+Trước đây nút "Bổ sung menu" ở trang quán chỉ thêm món mới (hoặc cập nhật giá khi trùng tên). Giờ form tải menu hiện tại lên, người dùng sửa **tên / giá / thành phần** hoặc bấm **Xóa** từng món, rồi gửi chung với món mới.
+
+| Phần | Thay đổi |
+|---|---|
+| `POST /places/{id}/menu` (`app.py`) | `dishes[].id` = sửa món đó (đổi tên bị chặn nếu trùng món khác, 409); `delete_ids` = ẩn món (`is_available=0`, không xoá thật); trả thêm `deleted`. Khoảng giá quán chỉ tính món còn bán |
+| Admin hoàn tác (`/admin/menu-changes/{id}/revert`) | Trả lại tên cũ, hiện lại món bị xóa. Log công khai khi duyệt có thêm "Đổi tên: …", "Bỏ N món: …" |
+| DB | Không đổi schema: món bị xóa lưu trong `menu_changes.updated_items` với `deleted: true`, đổi tên có `old_name` |
+| Frontend | `AddMenuPanel.tsx` (danh sách món đang có, ô tìm khi > 8 món, đánh dấu "đã sửa"/"sẽ xóa"), `AdminPage.tsx` (hiện món xóa/đổi tên), `api.ts`, `contribute-ui.css` |
+| Test | `tests/test_contribution.py`: `test_edit_and_delete_existing_dish`, `test_edit_delete_rejects_foreign_or_empty` — 29/29 pass; `tsc --noEmit` sạch |
