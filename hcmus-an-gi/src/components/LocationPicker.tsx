@@ -10,10 +10,14 @@ type Props = {
   onChange: (v: LatLng) => void;
   /** Vị trí gợi ý để đưa bản đồ tới (vd kết quả định vị theo địa chỉ) */
   hint?: (LatLng & { zoom?: number }) | null;
+  /** Dòng hướng dẫn khi chưa ghim (mặc định: ghim cửa quán) */
+  emptyText?: string;
+  /** Điểm tham chiếu hiện cố định trên bản đồ (vd vị trí quán khi ghim cổng hẻm) */
+  reference?: (LatLng & { label: string }) | null;
 };
 
 /** Bản đồ phẳng để ghim đúng cửa quán: bấm vào bản đồ hoặc kéo ghim. */
-export function LocationPicker({ campus, value, onChange, hint }: Props) {
+export function LocationPicker({ campus, value, onChange, hint, emptyText, reference }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const mapRef = useRef<import("maplibre-gl").Map | null>(null);
   const markerRef = useRef<import("maplibre-gl").Marker | null>(null);
@@ -59,6 +63,13 @@ export function LocationPicker({ campus, value, onChange, hint }: Props) {
         el.title = g.name;
         new lib.Marker({ element: el }).setLngLat([g.lng, g.lat]).addTo(map);
       }
+      if (reference) {
+        const el = document.createElement("div");
+        el.className = "gate-pin";
+        el.textContent = reference.label;
+        el.title = reference.label;
+        new lib.Marker({ element: el }).setLngLat([reference.lng, reference.lat]).addTo(map);
+      }
       if (value) placeMarker(value);
       map.on("click", (e) => {
         const v = { lat: Number(e.lngLat.lat.toFixed(6)), lng: Number(e.lngLat.lng.toFixed(6)) };
@@ -91,7 +102,7 @@ export function LocationPicker({ campus, value, onChange, hint }: Props) {
       <p className="hx-muted" style={{ margin: "6px 0 0" }}>
         {value
           ? `Đã ghim: ${value.lat.toFixed(6)}, ${value.lng.toFixed(6)} — kéo ghim để chỉnh.`
-          : "Bấm vào đúng cửa quán trên bản đồ để ghim vị trí (phóng to để thấy hẻm)."}
+          : emptyText ?? "Bấm vào đúng cửa quán trên bản đồ để ghim vị trí (phóng to để thấy hẻm)."}
       </p>
     </div>
   );
