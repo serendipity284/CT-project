@@ -39,7 +39,8 @@ def normalize_slang(text: str) -> str:
 
     # ---- tiền
     s = re.sub(rf"\b{_HALF}\s+(?:xị|xi)\b", "50k", s, flags=f)
-    s = re.sub(rf"\b{_NUM}\s+(?:xị|xi)\s+{_HALF}\b", lambda m: _fmt_money(_num(m[1]) * 100000 + 50000), s, flags=f)
+    # "1 xị nửa" = 150k, nhưng "1 xị nửa cây số" là 100k + 500m
+    s = re.sub(rf"\b{_NUM}\s+(?:xị|xi)\s+{_HALF}\b(?!\s+(?:cây|cay|km|ki lô|ky lo))", lambda m: _fmt_money(_num(m[1]) * 100000 + 50000), s, flags=f)
     s = re.sub(rf"\b{_NUM}\s+(?:xị|xi)\b", lambda m: _fmt_money(_num(m[1]) * 100000), s, flags=f)
     s = re.sub(r"(?<!\d\s)\b(?:xị|xi)\b(?=\s*(?:$|[,.!?]|đổ|do|trở|tro))", "100k", s, flags=f)
     s = re.sub(rf"\b{_NUM}\s+chục(?:\s+(?:ngàn|nghìn|ngan|nghin|k))?\b", lambda m: _fmt_money(_num(m[1]) * 10000), s, flags=f)

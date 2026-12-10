@@ -235,8 +235,9 @@ def parse_budget_bounds(text: str) -> tuple[Optional[int], Optional[int]]:
         left, left_unit, right, right_unit = price_range.groups()
         low = normalize_budget(left + (left_unit or right_unit or ""))
         high = normalize_budget(right + (right_unit or left_unit or ""))
-        if low and high and low <= high:
-            return low, high
+        if low and high:
+            # "từ 50k đến 30k": người dùng gõ ngược -> đảo lại thay vì bỏ cả ngân sách
+            return min(low, high), max(low, high)
         return None, None
 
     minimum = re.search(_BOUNDS["minimum"] + _AMOUNT, text)

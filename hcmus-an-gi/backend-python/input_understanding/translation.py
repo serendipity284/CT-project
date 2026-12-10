@@ -72,6 +72,13 @@ def _translate(text: str):
     return None
 
 
+def _has_marks(text: str) -> bool:
+    """Có dấu tiếng Việt. Không dùng khoảng [ạ-ỹ]: "á", "è", "ô"... nằm ngoài khoảng đó,
+    nên "tránh mè nha" từng bị gửi đi dịch như tiếng Anh và thành "tránh mẹ nha"."""
+    import unicodedata
+    return "đ" in text.lower() or any(unicodedata.combining(c) for c in unicodedata.normalize("NFD", text))
+
+
 def translate_for_regex(message, names=()):
     """Keep local Vietnamese input usable when the external service is unavailable."""
     text = message.strip()
@@ -92,9 +99,7 @@ def translate_for_regex(message, names=()):
     remaining = re.sub(r"ZXQ\d+QXZ", " ", masked).strip()
     if not re.search(r"[^\W\d_]", remaining):
         return message
-    if not _ENGLISH.search(remaining) and (
-        _VI.search(fold(remaining)) or re.search(r"[đơưăạ-ỹ]", remaining, re.I)
-    ):
+    if not _ENGLISH.search(remaining) and (_VI.search(fold(remaining)) or _has_marks(remaining)):
         return message
     try:
         result = _translate(masked)

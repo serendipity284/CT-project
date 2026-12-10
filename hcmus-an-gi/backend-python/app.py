@@ -62,11 +62,11 @@ from input_understanding.translation import translate_for_regex
 from input_understanding.slang import fallback_emotion, normalize_slang
 from input_understanding.search_modifiers import search_modifiers, ordinal_choice
 from input_understanding.schemas import ExtractedIntent
-from input_understanding.extractor import extract_intent, _extract_allergies_fallback
+from input_understanding.extractor import extract_intent, _extract_allergies_fallback, extract_allergy_removals
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
 from input_understanding.normalizer import parse_budget_bounds
-from input_understanding.food import accepts_any_dish, slugify_food, extract_search_keywords, fallback_extract_food
+from input_understanding.food import accepts_any_dish, slugify_food, extract_search_keywords, fallback_extract_food, register_food_names
 
 import firebase_admin
 from firebase_admin import credentials, auth as fb_auth
@@ -225,6 +225,7 @@ def ensure_contribution_tables():
         return
     try:
         ensure_contribution_schema(conn, MYSQL["database"])
+        ensure_place_admin_schema(conn)
     except mysql.connector.Error as e:
         print("[CONTRIBUTION SCHEMA]", e)
     finally:
@@ -675,6 +676,10 @@ def fetch_menu(cur, place_ids):
 
 
 from services.dish_match import any_dish_matches, dish_matches
+from services.place_admin import (
+    MAX_PER_REQUEST as DELETE_MAX, build_filter, check_confirm_token, ensure_place_admin_schema, find_places,
+    hard_delete, make_confirm_token, soft_delete,
+)
 from services.contribution import (
     REPORT_KINDS, check_rate_db, describe_edits, ensure_contribution_schema, find_duplicates, log_update,
     place_trust, record_rate_db,
@@ -964,6 +969,7 @@ def list_places(
     if budget is None and not food_target:
         _catalog_names[campus] = tuple({row["name"] for row in rows} |
                                        {name for menu in dish_names.values() for name in menu})
+        register_food_names(name for menu in dish_names.values() for name in menu)
 
     # Quãng ĐI BỘ thật từ cổng gần nhất (cache MySQL); OSRM lỗi -> chim bay, kind="straight"
     walk: dict[int, dict] = {}
@@ -1090,12 +1096,20 @@ _TOXIC_ALWAYS = {
 }
 _TOXIC_PHRASES = ("súc vật", "mất dạy", "khốn nạn", "chết tiệt", "óc chó", "đồ chó")
 # Viết che: đ**, đ.m, d.m, đ m, f*ck, sh*t
-_TOXIC_MASKED = re.compile(r"(?<!\w)(?:đ\W*m(?!\w)|d\.m(?!\w)|đ\*+|f\*+ck|sh\*+t|c\*+c|l\*+n)", re.I)
+_TOXIC_MASKED = re.compile(r"(?<!\w)(?:đ\W*m(?!\w)|d\.m(?!\w)|đ\*+|f\*+ck|sh\*+t|c\*+c|c\*+t|l\*+n|đ\*+o)", re.I)
+# Viết rời từng chữ để lách lọc: "d e o", "f.u.c.k", "đ-m"
+_SPACED_LETTERS = re.compile(r"(?<!\w)(?:\w[\s.\-_*]+){1,5}\w(?!\w)")
+_SPACED_TOXIC = {"deo", "đeo", "đéo", "fuck", "dm", "đm", "dcm", "đcm", "vcl", "vkl", "clm", "dit", "địt", "lon", "lồn", "cac", "cặc", "shit"}
+# "cút" là món ("trứng cút", "chim cút") chứ không phải chửi
+_CUT_FOOD = re.compile(r"(?:trứng|chim|cút)\s+cút|cút\s+(?:lộn|chiên|nướng|rô ti|quay|kho|luộc)")
 # Từ chỉ tục khi viết CÓ DẤU; bản không dấu trùng từ thường (ngủ/ngu, lớn/lồn, cắt/cút, buổi/buồi, các/cặc, đẹo...)
 _TOXIC_IF_ACCENTED_TEXT = {"ngu", "cút"}
 _SPAM_PATTERNS = [
     r"(https?://|www\.|\.com\b|\.vn\b|\.net\b|t\.me/|zalo\.me/)",  # link quảng cáo
     r"(0\d{9,10}|\+84\d{9,10})",                                  # số điện thoại
+    r"(0\d{2,3}[\s.]?[\dx*]{3}[\s.]?[\dx*]{3,4}\b)",              # SĐT che bớt "0909xxxxxx", "090 123 4567"
+    r"\b(?:inbox|ib|zalo|telegram|tele|kết bạn|ket ban)\b.*\b(?:mua|bán|ban|giảm|giam|sale|khuyến mãi|khuyen mai|tặng|tang|order)\b"
+    r"|\b(?:mua|bán|giảm|sale|khuyến mãi|tặng|order)\b.*\b(?:inbox|ib|zalo|telegram)\b",
     r"(.)\1{6,}",                                                  # lặp 1 ký tự >= 7 lần (vd: aaaaaaa); "ngonnnn" vẫn ok
     r"^[^a-zA-ZÀ-ỹ0-9]+$",                                         # chỉ toàn ký tự đặc biệt/emoji
 ]
@@ -1114,7 +1128,13 @@ def classify_review_moderation(text: str) -> str:
     tokens = set(re.findall(r"\w+", low))
     if tokens & _TOXIC_ALWAYS or any(ph in low for ph in _TOXIC_PHRASES) or _TOXIC_MASKED.search(low):
         return "toxic"
-    if tokens & _TOXIC_IF_ACCENTED_TEXT and _has_vietnamese_marks(low.replace("ngu", "").replace("cút", "")):
+    for m in _SPACED_LETTERS.finditer(low):
+        if re.sub(r"[\s.\-_*]", "", m.group(0)) in _SPACED_TOXIC:
+            return "toxic"
+    # "cút" tự nó đã có dấu -> chửi, trừ khi là món (trứng cút, chim cút)
+    if "cút" in tokens and not _CUT_FOOD.search(low):
+        return "toxic"
+    if "ngu" in tokens and _has_vietnamese_marks(low.replace("ngu", "")):
         return "toxic"
 
     for pat in _SPAM_PATTERNS:
@@ -1503,6 +1523,11 @@ def parse_radius(text: str):
 
 
 
+_CHAT_MAX_CHARS = 1000      # tin nhắn dài hơn bị cắt (mỗi lượt Gemini tính theo độ dài)
+_MAX_BUDGET = 10_000_000    # > 10 triệu/người coi như gõ nhầm
+_MAX_RADIUS_M = 50_000      # > 50 km thì không còn là "quanh trường"
+
+
 class ChatBody(BaseModel):
     message: str
     campus: Optional[str] = None
@@ -1633,13 +1658,47 @@ def chat(body: ChatBody, request: Request):
         raise HTTPException(429, "Bạn nhắn hơi nhanh, đợi vài giây rồi thử lại nhé.")
     q.append(now)
     _chat_events[ip] = q
+    updates: dict = {}
+    if len(body.message) > _CHAT_MAX_CHARS:
+        updates["message"] = body.message[:_CHAT_MAX_CHARS]
+    # Trạng thái do client gửi lên: số âm / vô lý thì bỏ (không tin client)
+    for key, cap in (("budget", _MAX_BUDGET), ("budget_min", _MAX_BUDGET), ("radius_m", _MAX_RADIUS_M)):
+        value = getattr(body, key)
+        if value is not None and not (0 < value <= cap):
+            updates[key] = None
+    if body.campus is not None and body.campus not in CAMPUSES:
+        updates["campus"] = None
+    if len(body.allergies) > 30 or any(len(a) > 40 for a in body.allergies):
+        updates["allergies"] = [a for a in body.allergies if 0 < len(a) <= 40][:30]
+    if updates:
+        body = body.model_copy(update=updates)
     return _chat_turn(body, regex_only=False)
+
+
+_ALLERGY_CLAUSES = (
+    r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?[^,.!?;]+",
+    r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+|đc\s+)?[^,.!?;]+",
+    r"kiêng\s+(?:ăn\s+)?[^,.!?;]+",
+    r"tránh\s+(?:món\s+có\s+)?[^,.!?;]+",
+)
+
+
+def _mask_allergy_clauses(text: str) -> str:
+    """Che mệnh đề dị ứng để "không ăn được hải sản hoặc trứng" không bị hiểu thành tên món / món thay thế."""
+    for pat in _ALLERGY_CLAUSES:
+        text = re.sub(pat, ",", text, flags=re.I)
+    return text
 
 
 def _chat_turn(body: ChatBody, *, regex_only: bool):
     if regex_only:
+        msg = body.message
+        letters = [c for c in msg if c.isalpha()]
+        # GÕ TOÀN CHỮ HOA: regex tách tên quán dựa vào chữ hoa đầu từ -> đưa về chữ thường
+        if len(letters) >= 6 and sum(c.isupper() for c in letters) / len(letters) > 0.7:
+            msg = msg.lower()
         # "1 xị", "2 chục", "nửa cây số", "cs2"... -> dạng chuẩn regex hiểu được
-        body = body.model_copy(update={"message": normalize_slang(body.message)})
+        body = body.model_copy(update={"message": normalize_slang(msg)})
 
     previous = {
         "campus": body.campus,
@@ -1761,14 +1820,9 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
                 merged_all.append(a)
         intent["allergies"] = merged_all
         # Che các mệnh đề dị ứng để "không ăn được hải sản" không bị hiểu thành tên món
-        food_message = message
-        for pat in (
-            r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?[^,.!?;]+",
-            r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?[^,.!?;]+",
-            r"kiêng\s+(?:ăn\s+)?[^,.!?;]+",
-            r"tránh\s+(?:món\s+có\s+)?[^,.!?;]+",
-        ):
-            food_message = re.sub(pat, ",", food_message, flags=re.I)
+        food_message = _mask_allergy_clauses(message)
+        # "cho mình 3 quán cơm tấm" -> bỏ cụm số quán trước khi tách tên món
+        food_message = re.sub(_RESULT_LIMIT.pattern, " ", food_message, flags=re.I)
         # Chuyển văn bản về dạng không dấu để Regex dễ nhận diện
 
         # Giữ lại ngữ cảnh trước đó
@@ -1835,8 +1889,36 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
 
         merge_limits(intent, {"budget_min": low, "budget": high, "radius_m": radius, **unlimited})
 
+        # Gemini lỗi + câu không chứa gì để tìm quán ("hello", "bạn tên gì", "1+1 bằng mấy")
+        # -> trả lời lạc đề thay vì biến cả câu thành tên món / tìm lại kết quả cũ.
+        got_something = any([
+            food_res.food_name, food_res.place_name, food_res.preference, modifiers, decision, choice,
+            any_dish, unlimited, offer_radius is not None, low is not None, high is not None, radius,
+            CAMPUS_Q5.search(normalized_message), CAMPUS_LANG.search(normalized_message),
+            merged_all != list(body.allergies or []), emo_cat, intent.get("preference") != previous.get("preference"),
+            _RESULT_LIMIT.search(unicodedata.normalize("NFC", body.message).lower()), _IDEA_ASK.search(normalized_message),
+            extract_allergy_removals(message) != ([], False),
+        ])
+        waiting_campus = bool(previous.get("food_name") or previous.get("place_name")) and not previous.get("campus")
+        if not got_something and not waiting_campus and not body.suggested_foods:
+            intent["intent"] = "other"
+
+    # Rút lại dị ứng: "bỏ dị ứng tôm", "hết dị ứng rồi", "mình không dị ứng gì cả"
+    removed, clear_all = extract_allergy_removals(body.message)
+    if clear_all:
+        intent["allergies"] = []
+    elif removed:
+        gone = set(canonical_allergen_list(removed)) | {r.lower() for r in removed}
+        intent["allergies"] = [a for a in intent.get("allergies") or []
+                               if str(a).lower() not in gone and (canonical_allergen_list([str(a)]) or [""])[0] not in gone]
     if offer_radius is not None:
         merge_limits(intent, {"radius_m": offer_radius})
+    # Số vô lý ("99999999999999k", "99999999 km"): bỏ, để bot hỏi lại thay vì tìm với số đó
+    for key, cap in (("budget", _MAX_BUDGET), ("budget_min", _MAX_BUDGET)):
+        if intent.get(key) is not None and not (0 < intent[key] <= cap):
+            intent[key] = None
+    if intent.get("radius_m") is not None and not (0 < intent["radius_m"] <= _MAX_RADIUS_M):
+        intent["radius_m"] = None
     if "group_bounds" in modifiers:
         low, high = modifiers["group_bounds"]
         merge_limits(intent, {"budget_min": low, "budget": high})
@@ -1878,7 +1960,8 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         # câu chỉ để thu gọn danh sách: không phải câu lạc đề, cũng không chứa tên món
         if intent.get("intent") == "other":
             intent["intent"] = "refine_search"
-        if regex_only and (intent.get("food_name") or "") != (body.food_name or ""):
+        new_food_name = intent.get("food_name") or ""
+        if regex_only and new_food_name != (body.food_name or "") and re.search(r"\d|\bqu[aá]n\b", new_food_name, re.I):
             intent["food_name"] = body.food_name
 
     # Nhánh regex (Gemini lỗi): "gợi ý 5 món khác", "nên ăn gì" -> lấy món phổ biến trong DB
@@ -1947,7 +2030,8 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     suggested_foods = body.suggested_foods
     if any_dish or food_display or decision in ("decline", "replace"):
         suggested_foods = []
-    raw_food = fallback_extract_food(message).food_name if re.search(r"\b(hoặc|hoac|hay)\b", message, re.I) else None
+    or_message = _mask_allergy_clauses(message)
+    raw_food = fallback_extract_food(or_message).food_name if re.search(r"\b(hoặc|hoac|hay)\b", or_message, re.I) else None
     if raw_food and not any_dish:
         alternatives = re.split(r"\s+(?:hoặc|hoac|hay)\s+", raw_food, flags=re.I)
         if len(alternatives) > 1:
@@ -2747,6 +2831,151 @@ def my_contributions(user: dict = Depends(current_user)):
             r["created_at"] = _iso_or_none(r["created_at"])
             r["reviewed_at"] = _iso_or_none(r["reviewed_at"])
         return rows
+    finally:
+        cur.close()
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Admin xóa quán: xem trước -> mã xác nhận -> xóa mềm (ẩn) / xóa cứng; khôi phục
+# Chỉ email trong ADMIN_EMAILS (.env) + đã xác minh mới gọi được (admin_user).
+# ---------------------------------------------------------------------------
+
+class DeleteFilterIn(BaseModel):
+    ids: list[int] = Field(default_factory=list, max_length=500)
+    name: Optional[str] = Field(default=None, max_length=180)
+    name_mode: Literal["contains", "exact"] = "contains"
+    campus: Optional[str] = None
+    status: list[Literal["approved", "pending", "rejected", "hidden", "deleted"]] = Field(default_factory=list)
+    no_dishes: bool = False
+    no_reviews: bool = False
+    older_than_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    mode: Literal["soft", "hard"] = "soft"
+
+
+@app.post("/admin/places/delete/preview")
+def admin_delete_preview(body: DeleteFilterIn, user: dict = Depends(admin_user)):
+    """Bước 1: chỉ ĐỌC. Trả về các quán khớp điều kiện + mã xác nhận (10 phút) cho đúng danh sách đó."""
+    if body.campus and body.campus not in CAMPUSES:
+        raise HTTPException(400, "campus phai la q5 hoac lang")
+    try:
+        where, params = build_filter(body.ids, body.name, body.name_mode, body.campus, body.status,
+                                     body.no_dishes, body.no_reviews, body.older_than_days)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        places = find_places(cur, where, params, limit=DELETE_MAX + 1)
+    finally:
+        cur.close()
+        conn.close()
+    warnings = []
+    if len(places) > DELETE_MAX:
+        places = places[:DELETE_MAX]
+        warnings.append(f"Có hơn {DELETE_MAX} quán khớp, chỉ hiện {DELETE_MAX} quán đầu. Hãy thu hẹp điều kiện.")
+    if body.mode == "hard":
+        active = [p for p in places if p["is_active"]]
+        if active:
+            warnings.append(f"{len(active)} quán đang hiển thị sẽ bị bỏ qua: phải ẩn (xóa mềm) trước rồi mới xóa vĩnh viễn.")
+            places = [p for p in places if not p["is_active"]]
+    if body.ids:
+        missing = sorted(set(body.ids) - {p["id"] for p in places})
+        if missing:
+            warnings.append("Không tìm thấy / không áp dụng được ID: " + ", ".join(map(str, missing[:20])))
+    return {
+        "mode": body.mode,
+        "count": len(places),
+        "places": places,
+        "warnings": warnings,
+        "confirm_token": make_confirm_token(JWT_SECRET, user["id"], [p["id"] for p in places], body.mode)
+        if places else None,
+        "expires_in": 600,
+    }
+
+
+class DeleteConfirmIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=DELETE_MAX)
+    mode: Literal["soft", "hard"] = "soft"
+    confirm_token: str = Field(min_length=10)
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+@app.post("/admin/places/delete")
+def admin_delete_places(body: DeleteConfirmIn, user: dict = Depends(admin_user)):
+    """Bước 2: xóa đúng các ID đã xem trước (được bỏ bớt, không được thêm). Tất cả trong 1 transaction."""
+    reason_err = check_confirm_token(JWT_SECRET, body.confirm_token, user["id"], body.ids, body.mode)
+    if reason_err:
+        raise HTTPException(409, reason_err)
+    ids = sorted(set(body.ids))
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            f"SELECT id, name, is_active, review_status FROM places WHERE id IN ({','.join(['%s'] * len(ids))}) FOR UPDATE",
+            ids,
+        )
+        places = cur.fetchall()
+        if body.mode == "hard":
+            still_active = [p["name"] for p in places if p["is_active"]]
+            if still_active:
+                raise HTTPException(409, "Quán đang hiển thị, phải ẩn trước: " + ", ".join(still_active[:5]))
+            n = hard_delete(cur, MYSQL["database"], places, user["id"], body.reason)
+        else:
+            n = soft_delete(cur, [p for p in places if p["review_status"] != "deleted"], user["id"], body.reason)
+        conn.commit()
+        return {"ok": True, "mode": body.mode, "deleted": n, "skipped": len(ids) - n}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except mysql.connector.Error as e:
+        conn.rollback()
+        print("[DELETE PLACES]", e)
+        raise HTTPException(500, "Xóa thất bại, không có quán nào bị xóa")
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/admin/places/deleted")
+def admin_deleted_places(user: dict = Depends(admin_user)):
+    """Quán đã ẩn (xóa mềm) -> khôi phục hoặc xóa vĩnh viễn."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        places = find_places(cur, "p.review_status = %s", ["deleted"], limit=300)
+        cur.execute(
+            "SELECT d.place_id, d.reason, d.created_at, u.name AS admin FROM place_deletions d "
+            "LEFT JOIN users u ON u.id = d.deleted_by WHERE d.mode='soft' ORDER BY d.id DESC LIMIT 1000"
+        )
+        last: dict[int, dict] = {}
+        for r in cur.fetchall():
+            last.setdefault(r["place_id"], r)
+        for p in places:
+            info = last.get(p["id"], {})
+            p["reason"] = info.get("reason")
+            p["deleted_by"] = info.get("admin")
+            p["deleted_at"] = _iso_or_none(info.get("created_at"))
+        return places
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/admin/places/{place_id}/restore")
+def admin_restore_place(place_id: int, user: dict = Depends(admin_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "UPDATE places SET is_active=1, review_status='approved', review_note=NULL, reviewed_by=%s, "
+            "reviewed_at=CURRENT_TIMESTAMP WHERE id=%s AND review_status='deleted'",
+            (user["id"], place_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Không có quán đã xóa mềm với ID này")
+        conn.commit()
+        return {"ok": True}
     finally:
         cur.close()
         conn.close()

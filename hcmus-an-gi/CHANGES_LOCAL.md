@@ -184,3 +184,27 @@ backend-python/test_data/README.md, build_google_places.py, raw/ (food_*.json.gz
 2. **Không commit:** `backend-python/.env`, `serviceAccount.json`, `test_data/__pycache__/`. Nên bỏ thay đổi `package-lock.json` (chỉ đổi `devOptional` → `dev` do npm local).
 3. Nên tách PR cho dễ review: (a) Gemini + regex + test chat; (b) dish match; (c) quãng đi bộ; (d) định vị đóng góp + kiểm duyệt; (e) bộ dữ liệu + `sync_places.py`.
 4. **Giới hạn đã biết:** nhánh regex (khi Gemini lỗi) chưa chia ngân sách theo số người; thực đơn 137 quán còn giả lập.
+
+---
+
+## 7. Đợt sửa 11/12/2026: test kiểu người dùng thật (dị ứng, câu lạc đề)
+
+Kết quả: **1282 passed** (`pytest -m "not gemini"`, chạy trên Windows), **Gemini thật 72/72** (`-m gemini`), `tsc --noEmit` sạch. Test mới: `tests/test_user_like_inputs.py` (136 ca),
+`tests/test_fuzz_chat.py` (~620 câu ghép tự động, seed cố định; `FUZZ_SEED=… FUZZ_N=…` để quét thêm).
+
+| Lỗi | Sửa (file) |
+|---|---|
+| "thịt gà xé", "thịt bò xào", "chả cua" bị quy thành thịt heo → người dị ứng gà/bò/cua vẫn thấy món | `ingredient_groups()`: khớp nguyên từ, từ khoá dài thắng trước, tôn trọng dấu (`services/ingredient_names.py`, `services/ranking.py`) |
+| "Dị ứng hải sản" không chặn tôm, cua, mực, nghêu, ốc | Nhóm `ALLERGEN_GROUP_MEMBERS` (cá để riêng, không chặn mọi món có nước mắm); frontend đồng bộ |
+| Dị ứng "cá" chặn "Cà Phê…", "Cơm Tấm Ca Dao"; "nấm" chặn "nam vang"; "đậu nành" chặn "cháo" | So có dấu khi văn bản có dấu (backend `is_core_cuisine_allergic`, frontend `textHasAllergen`) |
+| "không dị ứng gì cả" → dị ứng "cả"; "hết dị ứng rồi" → "rồi"; "không ăn cay được" → dị ứng "cay được" + sở thích **cay** | `_extract_allergies_fallback`: bắt phủ định, bỏ từ đệm, "không ăn cay" = `khong_cay` (`extractor.py`, `search_modifiers.py`, `food.py`) |
+| "dị ứng tôm, mực, cá" chỉ ra tôm; "di ung tom" không ra gì | Nhận danh sách có dấu phẩy, nhận câu không dấu |
+| Không rút lại được dị ứng | `extract_allergy_removals()` ("bỏ dị ứng tôm", "hết dị ứng", "không dị ứng gì") cho cả 2 nhánh; frontend lấy danh sách từ server |
+| Nhánh regex: "hello", "bạn là ai", "mua iphone"… thành tên món; "bạn tên gì" sau khi đủ thông tin thì tìm món "bạn tên gì" | `looks_like_food()` + trả lời lạc đề khi câu không chứa gì để tìm (`food.py`, `app.py`) |
+| Tên món dính chữ thừa ("bánh xèo hong", "phở 1 triệu", "cơm gà 40-50k", "trà sữa Làng Đại học", "com tam 50 ngàn" → "com") | Thêm ranh giới trong `_BOUNDARY` |
+| "11h đêm" = 11:00; "từ 50k đến 30k" mất ngân sách; "cái thứ 2" không chọn được; "1 xị nửa cây số" = 150k | `search_modifiers.py`, `normalizer.py`, `slang.py` |
+| Tin nhắn không giới hạn độ dài; ngân sách/bán kính âm hoặc 10²³đ được nhận | `/chat` cắt 1000 ký tự, bỏ số vô lý (`app.py`) |
+| Kiểm duyệt: "trứng cút" bị chặn, "cút" một mình lọt; "d e o", "c*t", "inbox zalo 0909xxxx" lọt | `classify_review_moderation` (`app.py`) |
+| Nhánh dự phòng gửi câu tiếng Việt có "á", "è", "ô"… đi dịch như tiếng Anh ("tránh mè nha" → "tránh mẹ nha") | Nhận dấu bằng NFD thay cho khoảng `[ạ-ỹ]` (`translation.py`) |
+
+Chạy lại nhanh trên Windows: bấm đúp `backend-python/run_tests_gemini.bat` (Gemini thật, ~13 phút) hoặc `run_tests_offline.bat`; kết quả ghi vào `test_results_*.txt`.

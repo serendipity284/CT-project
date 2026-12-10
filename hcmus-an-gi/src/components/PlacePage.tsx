@@ -6,7 +6,7 @@ import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
-import { apiEnabled, fetchGoogleReviews } from "../lib/api";
+import { apiEnabled, fetchGoogleReviews, softDeleteOne } from "../lib/api";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
 import { AddMenuPanel } from "./AddMenuPanel";
@@ -62,6 +62,8 @@ type Props = {
   /** số món đang có trong menu + gọi lại khi người dùng bổ sung menu xong */
   dishCount?: number;
   onMenuAdded?: () => Promise<void> | void;
+  /** admin vừa ẩn (xóa mềm) quán này -> App đóng trang quán + tải lại danh sách */
+  onDeleted?: () => void;
     onNeedLogin: () => void;
 isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
 };
@@ -72,6 +74,42 @@ type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
 function formatDate(iso: string): string {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+/** Admin: ẩn (xóa mềm) quán ngay tại trang quán. Khôi phục được ở trang Duyệt → Xóa quán. */
+function AdminDeleteButton({ placeId, placeName, onDeleted }: { placeId: number; placeName: string; onDeleted: () => void }) {
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState("");
+    async function run() {
+        setBusy(true);
+        setErr("");
+        try {
+            await softDeleteOne(placeId, reason.trim() || undefined);
+            onDeleted();
+        } catch (e) {
+            setErr(e instanceof Error ? e.message : "Không xóa được");
+        } finally {
+            setBusy(false);
+        }
+    }
+    if (!open) {
+        return (
+            <div className="adm-del-btn">
+                <button type="button" className="chip adm-danger" onClick={() => setOpen(true)}>🗑 Xóa quán (admin)</button>
+            </div>
+        );
+    }
+    return (
+        <div className="adm-del-btn hx-confirm" role="alertdialog" aria-label="Xác nhận xóa quán">
+            <span>Ẩn “{placeName}” khỏi HEANA? Có thể khôi phục ở trang Duyệt → Xóa quán.</span>
+            <input className="field" maxLength={300} value={reason} placeholder="Lý do (VD: quán đã đóng cửa)" onChange={(e) => setReason(e.target.value)} />
+            <button type="button" className="alley-btn" disabled={busy} onClick={() => void run()}>{busy ? "Đang xóa…" : "Xóa quán"}</button>
+            <button type="button" className="alley-link" disabled={busy} onClick={() => { setOpen(false); setErr(""); }}>Hủy</button>
+            {err && <span className="error">{err}</span>}
+        </div>
+    );
 }
 
 function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolean }) {
@@ -159,7 +197,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded, onDeleted
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -228,6 +266,9 @@ export function PlacePage({
             )}
             {apiEnabled() && (
               <PlaceTrust placeId={place.id} loggedIn={canSave} isAdmin={isAdmin} onNeedLogin={onNeedLogin} />
+            )}
+            {apiEnabled() && isAdmin && (
+              <AdminDeleteButton key={`del-${place.id}`} placeId={place.id} placeName={place.name} onDeleted={() => onDeleted?.()} />
             )}
             <h3 className="hx-page-h3">Đánh giá</h3>
             {reviews.length === 0 && <p className="hx-muted">Chưa có đánh giá nào.</p>}

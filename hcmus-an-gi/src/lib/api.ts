@@ -658,3 +658,42 @@ export type MyContribution = {
   review_note: string | null; created_at: string | null; reviewed_at: string | null;
 };
 export const fetchMyContributions = () => req<MyContribution[]>("/places/mine");
+
+// ---------------------------------------------------------------------------
+// Admin xóa quán (xem trước -> mã xác nhận -> xóa)
+// ---------------------------------------------------------------------------
+export type DeleteFilter = {
+  ids?: number[];
+  name?: string;
+  name_mode?: "contains" | "exact";
+  campus?: string;
+  status?: ("approved" | "pending" | "rejected" | "hidden" | "deleted")[];
+  no_dishes?: boolean;
+  no_reviews?: boolean;
+  older_than_days?: number;
+  mode?: "soft" | "hard";
+};
+export type DeleteCandidate = {
+  id: number; name: string; campus: string; address: string; cuisine: string; is_active: boolean;
+  review_status: string; created_at: string | null; dish_count: number; review_count: number;
+  reason?: string | null; deleted_by?: string | null; deleted_at?: string | null;
+};
+export type DeletePreview = {
+  mode: "soft" | "hard"; count: number; places: DeleteCandidate[]; warnings: string[];
+  confirm_token: string | null; expires_in: number;
+};
+export const previewDeletePlaces = (f: DeleteFilter) =>
+  req<DeletePreview>("/admin/places/delete/preview", { method: "POST", body: JSON.stringify(f) });
+export const deletePlaces = (b: { ids: number[]; mode: "soft" | "hard"; confirm_token: string; reason?: string }) =>
+  req<{ ok: boolean; mode: string; deleted: number; skipped: number }>("/admin/places/delete", {
+    method: "POST", body: JSON.stringify(b),
+  });
+export const fetchDeletedPlaces = () => req<DeleteCandidate[]>("/admin/places/deleted");
+export const restorePlace = (id: number) => req<{ ok: boolean }>(`/admin/places/${id}/restore`, { method: "POST" });
+
+/** Xóa (ẩn) 1 quán: xem trước đúng ID đó rồi xác nhận luôn — dùng cho nút "Xóa quán" ở trang quán. */
+export async function softDeleteOne(id: number, reason?: string) {
+  const pv = await previewDeletePlaces({ ids: [id], mode: "soft" });
+  if (!pv.confirm_token || !pv.places.length) throw new Error(pv.warnings[0] || "Không tìm thấy quán");
+  return deletePlaces({ ids: [id], mode: "soft", confirm_token: pv.confirm_token, reason });
+}
