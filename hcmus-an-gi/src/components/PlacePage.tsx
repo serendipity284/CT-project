@@ -21,6 +21,22 @@ import {
     SOURCE_LABEL, type CuratedReview, type ReviewSource
 } from "../lib/api";
 
+/** 5 ngôi sao (cùng kiểu sao vàng ở thẻ quán), tô theo điểm 1–5 của đánh giá nguồn ngoài. */
+function StarRow({ value }: { value: number }) {
+  const n = Math.round(Math.max(0, Math.min(5, Number(value) || 0)));
+  return (
+    <span className="hx-review-stars" role="img" aria-label={`${n}/5 sao`} title={`${n}/5`}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <svg key={i} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 18l-6.4 3.6L7 14.5l-5.3-5 7.2-.9z"
+            fill={i <= n ? "#f2dc2c" : "#d9cfc4"} />
+        </svg>
+      ))}
+    </span>
+  );
+}
+
+
 export type PlaceMode = "detail" | "route";
 
 /** Bản đồ lỗi (mất mạng, server tile sập) thì chỉ ô bản đồ báo lỗi, không làm trắng cả app */
@@ -152,7 +168,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
                     <span className="chip" style={{ minHeight: 0, padding: "1px 8px", fontSize: 11, marginRight: 8 }}>
                         {SOURCE_LABEL[r.source]}
                     </span>
-                    <strong>{r.author_name}</strong>{r.rating ? ` · ${r.rating}/5` : ""}
+                    <strong>{r.author_name}</strong>{r.rating ? <> · <StarRow value={r.rating} /></> : null}
                     {r.reviewed_at && <span className="muted"> · {formatDate(r.reviewed_at)}</span>} — {r.body}
                     {r.source_url && <> <a target="_blank" rel="noreferrer" href={r.source_url}>(nguồn)</a></>}
                     {isAdmin && (confirmId === r.id ? (
