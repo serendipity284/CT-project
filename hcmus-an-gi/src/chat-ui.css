@@ -185,6 +185,8 @@
 .hx-dist { white-space: nowrap; }
 .hx-rate { display: inline-flex; align-items: center; gap: 0.25rem; }
 .hx-star { width: 1.5rem; height: 1.5rem; }
+.hx-review-stars { display: inline-flex; gap: 1px; vertical-align: -0.15em; }
+.hx-review-stars svg { width: 1rem; height: 1rem; }
 .hx-thumb { width: 6.3rem; height: 6.3rem; flex: none; border-radius: 1rem; object-fit: cover; }
 .hx-thumb-empty { display: grid; place-items: center; background: #f1ebe4; font-size: 2.2rem; }
 
