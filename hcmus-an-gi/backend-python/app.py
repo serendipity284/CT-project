@@ -2348,6 +2348,7 @@ async def menu_scan(
 
 
 class DishIn(BaseModel):
+    id: Optional[int] = None  # chỉ dùng khi sửa món đang có (POST /places/{id}/menu)
     name: str = Field(min_length=1, max_length=180)
     price: Optional[int] = Field(default=None, ge=0)
     category: Optional[str] = Field(default=None, max_length=120)
@@ -2425,7 +2426,10 @@ def check_duplicate(body: DuplicateCheckIn):
 
 
 class AddMenuIn(BaseModel):
-    dishes: list[DishIn] = Field(min_length=1, max_length=150)
+    # món gửi lên: có id = sửa món đang có (đổi tên / giá / thành phần); không id = thêm mới (trùng tên thì cập nhật)
+    dishes: list[DishIn] = Field(default_factory=list, max_length=150)
+    # id món muốn xóa khỏi menu (ẩn is_available=0, admin hoàn tác được)
+    delete_ids: list[int] = Field(default_factory=list, max_length=150)
     menu_meta: Optional[MenuMetaIn] = None
 
 
@@ -2442,10 +2446,16 @@ def add_menu(
     background_tasks: BackgroundTasks,
     user: dict = Depends(verified_user),
 ):
-    """Bổ sung thực đơn cho quán đã có. Món trùng tên (bỏ dấu) -> cập nhật giá / thành phần, món mới -> thêm."""
+    """Bổ sung / chỉnh sửa thực đơn của quán đã có.
+
+    - Món có `id`: sửa tên / giá / thành phần của món đó.
+    - Món không `id`: trùng tên (bỏ dấu) -> cập nhật giá / thành phần, khác tên -> thêm mới.
+    - `delete_ids`: ẩn món khỏi menu (is_available=0) để admin còn hoàn tác được.
+    """
     dishes = [d for d in body.dishes if d.name.strip()]
-    if not dishes:
-        raise HTTPException(400, "Chưa có món nào")
+    delete_ids = list(dict.fromkeys(int(i) for i in body.delete_ids))
+    if not dishes and not delete_ids:
+        raise HTTPException(400, "Chưa có thay đổi nào")
     ip = _client_ip(request)
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
@@ -2458,34 +2468,76 @@ def add_menu(
         place = cur.fetchone()
         if not place:
             raise HTTPException(404, "Không tìm thấy quán")
-        cur.execute("SELECT id, name, price FROM dishes WHERE place_id=%s", (place_id,))
-        existing = {_dish_key(r["name"]): r for r in cur.fetchall()}
+        cur.execute("SELECT id, name, price, ingredients, is_available FROM dishes WHERE place_id=%s", (place_id,))
+        rows = cur.fetchall()
+        by_id = {r["id"]: r for r in rows}
+        existing: dict[str, dict] = {}
+        for r in rows:  # trùng tên: ưu tiên món đang hiển thị
+            k = _dish_key(r["name"])
+            if k not in existing or (r.get("is_available", 1) and not existing[k].get("is_available", 1)):
+                existing[k] = r
 
-        added = updated = 0
+        added = updated = deleted = 0
         new_ids: list[int] = []
         added_ids: list[int] = []
-        updated_items: list[dict] = []  # giá trị cũ để admin hoàn tác
+        updated_items: list[dict] = []  # giá trị cũ để admin hoàn tác (món bị xóa: deleted=True)
+        touched: set[int] = set()
+
+        def apply_update(old: dict, d: DishIn, ings: list[str], rename: bool) -> None:
+            nonlocal updated
+            sets, vals = [], []
+            if d.price is not None and d.price > 0 and d.price != old["price"]:
+                sets.append("price=%s"); vals.append(d.price)
+            if ings and ings != _parse_ings(old.get("ingredients")):
+                sets.append("ingredients=%s"); vals.append(json.dumps(ings, ensure_ascii=False))
+            new_name = d.name.strip()[:180]
+            if rename and new_name != old["name"]:
+                sets.append("name=%s"); vals.append(new_name)
+            was_hidden = not old.get("is_available", 1)
+            if was_hidden:
+                sets.append("is_available=1")
+            if not sets:
+                return
+            if old["id"] not in added_ids and old["id"] not in touched:
+                cur.execute("SELECT price, ingredients FROM dishes WHERE id=%s", (old["id"],))
+                prev = cur.fetchone() or {}
+                item = {
+                    "id": old["id"], "name": new_name if rename else old["name"],
+                    "old_price": prev.get("price"),
+                    "new_price": d.price if d.price else prev.get("price"),
+                    "old_ingredients": _parse_ings(prev.get("ingredients")),
+                }
+                if rename and new_name != old["name"]:
+                    item["old_name"] = old["name"]
+                if was_hidden:
+                    item["old_available"] = 0
+                updated_items.append(item)
+            cur.execute(f"UPDATE dishes SET {', '.join(sets)} WHERE id=%s AND place_id=%s", (*vals, old["id"], place_id))
+            touched.add(old["id"])
+            updated += 1
+
         for d in dishes:
-            key = _dish_key(d.name)
             ings = _clean_ings(d.ingredients)
+            # 1) sửa món đang có theo id
+            if d.id is not None:
+                old = by_id.get(d.id)
+                if not old:
+                    raise HTTPException(404, f"Món #{d.id} không thuộc quán này")
+                if d.id in delete_ids:
+                    continue
+                key = _dish_key(d.name)
+                clash = existing.get(key)
+                if clash and clash["id"] != old["id"] and clash.get("is_available", 1) and clash["id"] not in delete_ids:
+                    raise HTTPException(409, f"Menu đã có món “{clash['name']}”, không đổi tên “{old['name']}” thành trùng được")
+                apply_update(old, d, ings, rename=True)
+                existing[key] = old
+                continue
+            # 2) món không id: trùng tên -> cập nhật, mới -> thêm
+            key = _dish_key(d.name)
             old = existing.get(key)
-            if old:
-                sets, vals = [], []
-                if d.price is not None and d.price > 0 and d.price != old["price"]:
-                    sets.append("price=%s"); vals.append(d.price)
-                if ings:
-                    sets.append("ingredients=%s"); vals.append(json.dumps(ings, ensure_ascii=False))
-                if sets:
-                    if old["id"] not in added_ids:
-                        cur.execute("SELECT price, ingredients FROM dishes WHERE id=%s", (old["id"],))
-                        prev = cur.fetchone() or {}
-                        updated_items.append({
-                            "id": old["id"], "name": old["name"], "old_price": prev.get("price"),
-                            "new_price": d.price if d.price else prev.get("price"),
-                            "old_ingredients": _parse_ings(prev.get("ingredients")),
-                        })
-                    cur.execute(f"UPDATE dishes SET {', '.join(sets)} WHERE id=%s", (*vals, old["id"]))
-                    updated += 1
+            if old and old["id"] not in delete_ids:
+                if old["id"] not in added_ids:
+                    apply_update(old, d, ings, rename=False)
                 continue
             cur.execute(
                 "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
@@ -2493,14 +2545,30 @@ def add_menu(
                 (place_id, d.name.strip()[:180], d.price if d.price is not None else 0,
                  json.dumps(ings, ensure_ascii=False), (d.note or d.category or "").strip()[:300] or None, None),
             )
-            existing[key] = {"id": cur.lastrowid, "name": d.name, "price": d.price}
+            existing[key] = {"id": cur.lastrowid, "name": d.name, "price": d.price, "is_available": 1}
             added_ids.append(cur.lastrowid)
             added += 1
             if not ings:
                 new_ids.append(cur.lastrowid)
 
-        # khoảng giá của quán tính lại theo toàn bộ thực đơn
-        cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0", (place_id,))
+        # 3) xóa món (ẩn) — chỉ món của đúng quán này và đang hiển thị
+        for did in delete_ids:
+            old = by_id.get(did)
+            if not old:
+                raise HTTPException(404, f"Món #{did} không thuộc quán này")
+            if not old.get("is_available", 1):
+                continue
+            cur.execute("UPDATE dishes SET is_available=0 WHERE id=%s AND place_id=%s", (did, place_id))
+            updated_items.append({
+                "id": did, "name": old["name"], "deleted": True,
+                "old_price": old.get("price"), "new_price": old.get("price"),
+                "old_ingredients": _parse_ings(old.get("ingredients")),
+            })
+            deleted += 1
+
+        # khoảng giá của quán tính lại theo toàn bộ thực đơn đang bán
+        cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0 "
+                    "AND is_available = 1", (place_id,))
         pr = cur.fetchone() or {}
         mm = body.menu_meta
         sets = ["updated_at=CURRENT_TIMESTAMP"]
@@ -2522,7 +2590,8 @@ def add_menu(
         conn.commit()
         if new_ids:
             background_tasks.add_task(analyze_dishes_background, new_ids)
-        return {"ok": True, "added": added, "updated": updated, "unchanged": len(dishes) - added - updated}
+        return {"ok": True, "added": added, "updated": updated, "deleted": deleted,
+                "unchanged": len(dishes) - added - updated}
     finally:
         cur.close()
         conn.close()
@@ -2541,7 +2610,8 @@ def _vnd_k(v) -> str:
 
 
 def _recompute_price_range(cur, place_id: int) -> None:
-    cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0", (place_id,))
+    cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0 "
+                "AND is_available = 1", (place_id,))
     r = cur.fetchone() or {}
     lo, hi = (r.get("lo"), r.get("hi")) if isinstance(r, dict) else r
     if lo:
@@ -2760,7 +2830,7 @@ def admin_delete_review(review_id: int, user: dict = Depends(admin_user)):
 
 @app.post("/admin/menu-changes/{change_id}/{action}")
 def admin_menu_change(change_id: int, action: Literal["accept", "revert"], user: dict = Depends(admin_user)):
-    """accept: giữ thay đổi. revert: xoá món vừa thêm, trả lại giá / thành phần cũ."""
+    """accept: giữ thay đổi. revert: xoá món vừa thêm, trả lại tên / giá / thành phần cũ, hiện lại món bị xóa."""
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
     try:
@@ -2778,10 +2848,18 @@ def admin_menu_change(change_id: int, action: Literal["accept", "revert"], user:
                     (ch["place_id"], *added),
                 )
             for it in _load_json(ch["updated_items"], []):
+                if it.get("deleted"):  # món bị xóa -> hiện lại
+                    cur.execute("UPDATE dishes SET is_available=1 WHERE id=%s AND place_id=%s", (it["id"], ch["place_id"]))
+                    continue
+                extra_sql, extra = "", []
+                if it.get("old_name"):
+                    extra_sql += ", name=%s"; extra.append(it["old_name"])
+                if it.get("old_available") == 0:
+                    extra_sql += ", is_available=0"
                 cur.execute(
-                    "UPDATE dishes SET price=%s, ingredients=%s WHERE id=%s AND place_id=%s",
+                    "UPDATE dishes SET price=%s, ingredients=%s" + extra_sql + " WHERE id=%s AND place_id=%s",
                     (it.get("old_price") or 0, json.dumps(it.get("old_ingredients") or [], ensure_ascii=False),
-                     it["id"], ch["place_id"]),
+                     *extra, it["id"], ch["place_id"]),
                 )
             _recompute_price_range(cur, ch["place_id"])
         if action == "accept":
@@ -2793,11 +2871,22 @@ def admin_menu_change(change_id: int, action: Literal["accept", "revert"], user:
             parts = []
             if names:
                 parts.append(f"Thêm {len(names)} món: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else ""))
-            upd = _load_json(ch["updated_items"], [])
+            items = _load_json(ch["updated_items"], [])
+            dels = [u for u in items if u.get("deleted")]
+            renames = [u for u in items if not u.get("deleted") and u.get("old_name")]
+            upd = [u for u in items if not u.get("deleted")
+                   and not (u.get("old_name") and u.get("old_price") == u.get("new_price"))]
             if upd:
                 parts.append("Đổi giá: " + ", ".join(
                     f"{u.get('name')} {_vnd_k(u.get('old_price'))} → {_vnd_k(u.get('new_price'))}" for u in upd[:3]
                 ) + ("…" if len(upd) > 3 else ""))
+            if renames:
+                parts.append("Đổi tên: " + ", ".join(
+                    f"{u.get('old_name')} → {u.get('name')}" for u in renames[:3]
+                ) + ("…" if len(renames) > 3 else ""))
+            if dels:
+                parts.append(f"Bỏ {len(dels)} món: " + ", ".join(u.get("name") or "?" for u in dels[:4])
+                             + ("…" if len(dels) > 4 else ""))
             if parts:
                 cur.execute("SELECT name FROM users WHERE id=(SELECT user_id FROM menu_changes WHERE id=%s)", (change_id,))
                 author = (cur.fetchone() or {}).get("name")

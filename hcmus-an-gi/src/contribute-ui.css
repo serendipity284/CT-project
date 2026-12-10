@@ -233,6 +233,13 @@
 .adm-card footer { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding-top: 0.5rem; border-top: 1px dashed #eadfd3; }
 .adm-danger { color: #b91c1c; border-color: #fca5a5; }
 .adm-plus { color: #166534; font-weight: 800; }
+.adm-del { color: #b91c1c; font-weight: 800; }
+.amp-existing { display: grid; gap: 6px; margin: 8px 0 12px; }
+.amp-existing .hx-dish-card.is-deleted { opacity: .55; }
+.amp-existing .hx-dish-card.is-deleted input { text-decoration: line-through; }
+.amp-existing .hx-dish-card.is-changed { border-color: #f59e0b; }
+.amp-tag { font-size: 12px; font-weight: 700; margin-left: 6px; }
+.amp-tag.del { color: #b91c1c; } .amp-tag.chg { color: #b45309; }
 .adm-upd { color: #92400e; font-weight: 800; }
 .adm-empty { margin: 0; padding: 1.2rem; text-align: center; color: #166534; background: #f0fdf4; border-radius: 1rem; font-weight: 600; }
 .hx-menu .adm-badge { margin-left: auto; }
