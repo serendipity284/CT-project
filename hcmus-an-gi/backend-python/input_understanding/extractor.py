@@ -257,32 +257,115 @@ def _near_campus_only(text: str) -> bool:
     return bool(_NEAR_CAMPUS.search(low)) and not _NEAR_EMPHASIS.search(low)
 
 
+_LIST = r"([^.!?;\n]+)"
 _ALLERGY_PATTERNS = [
-    r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
-    r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
-    r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
-    r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
+    # (mẫu, có cần kiểm tra phủ định đứng trước không)
+    (r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?(?:món\s+|đồ\s+)?" + _LIST, True),
+    (r"(?<!\w)(?:không|ko|k|hông|hong)\s+ăn\s+(?:được\s+|đc\s+|dc\s+)?" + _LIST, False),
+    (r"kiêng\s+(?:ăn\s+)?" + _LIST, True),
+    (r"tránh\s+(?:món\s+có\s+|đồ\s+có\s+|món\s+|đồ\s+)?" + _LIST, True),
+    (r"(?<!\w)(?:ngoại\s+trừ|trừ)\s+(?:món\s+|đồ\s+)?" + _LIST, False),
 ]
+# Gõ không dấu: "di ung tom", "ko an duoc hai san"
+_ALLERGY_PATTERNS_FOLDED = [
+    (r"(?<!\w)(?:bi\s+)?di\s*ung\s+(?:voi\s+)?(?:mon\s+|do\s+)?" + _LIST, True),
+    (r"(?<!\w)(?:khong|ko|k|hong)\s+an\s+(?:duoc\s+|dc\s+)?" + _LIST, False),
+    (r"(?<!\w)kieng\s+(?:an\s+)?" + _LIST, True),
+]
+# "không dị ứng", "hết dị ứng", "bỏ dị ứng", "chưa từng dị ứng" -> không phải khai dị ứng
+_NEGATED_BEFORE = re.compile(
+    r"(?:không|ko|k|chẳng|chả|chưa|hết|hông|hong|đâu có|bỏ|xoá|xóa|huỷ|hủy|gỡ|khong|chang|chua|het|bo|xoa|huy|go)"
+    r"(?:\s+(?:còn|có|bị|từng|con|co|bi|tung))*\s*$"
+)
 # Cắt mệnh đề dị ứng tại từ nối / điều kiện tìm kiếm: "dị ứng tôm nhưng muốn ăn bún" -> "tôm"
-_ALLERGY_STOP = re.compile(r"\s+(?:nhưng|mà|trong|ở|tại|tìm|muốn|thèm|dưới|trên|gần|quanh)(?:\s|$).*")
-# Không phải nguyên liệu: vị, chế độ ăn, bữa ăn ("không ăn cay", "không ăn chay", "k ăn sáng")
-_NOT_ALLERGEN = {"cay", "chay", "mặn", "ngọt", "sáng", "trưa", "tối", "khuya", "xa", "nhiều",
-                 "đồ chay", "đồ mặn", "món chay", "món mặn"}
+_ALLERGY_STOP = re.compile(
+    r"\s+(?:nhưng|nhung|mà|ma|trong|ở|o|tại|tai|tìm|tim|muốn|muon|thèm|them|dưới|duoi|trên|tren|gần|gan|quanh|"
+    r"cho|giúp|giup|nên|nen|vì|vi|thì|thi|quận|quan|làng|lang|q\d+|cs\d)(?:\s|$).*"
+)
+_LEAD = re.compile(r"^(?:(?:được|đc|dc|duoc|ăn|an|các|cac|những|nhung|mấy|may|cái|cai|bị|bi|với|voi)\s+)+")
+_TRAIL = re.compile(
+    r"(?:\s+(?:nhé|nhe|nha|ạ|á|à|đâu|dau|hết|het|nào|nao|gì|gi|j|cả|rồi|roi|nữa|nua|lắm|lam|luôn|luon|"
+    r"được|đc|dc|duoc|nhen|nghen|ha|hen|hén|thôi|thoi|lun|á|nè|ne|đó|đi|di))+$"
+)
+# Không phải nguyên liệu: vị, chế độ ăn, bữa ăn, từ đệm ("không ăn cay", "k ăn sáng", "không dị ứng gì cả")
+_NOT_ALLERGEN = {"cay", "chay", "mặn", "ngọt", "sáng", "trưa", "tối", "khuya", "xa", "nhiều", "ít", "no",
+                 "đồ chay", "đồ mặn", "món chay", "món mặn", "gì", "gi", "j", "cả", "rồi", "roi",
+                 "được", "đc", "dc", "duoc", "hết", "het", "thì thôi", "thôi", "luôn", "nổi", "noi",
+                 "cay duoc", "đồ cay", "món cay", "đồ ngọt", "đồ mặn", "do cay", "mon cay", "man", "ngot", "sang", "trua", "nhieu", "mọi thứ"}
+_NOT_FIRST = {"xa", "ở", "tại", "quán", "quan", "giờ", "gio", "bữa", "bua", "tối", "trưa", "sáng", "chiều", "khuya",
+              "hôm", "hom", "mai", "nay", "thì", "thi", "lúc", "luc", "chủ", "cái", "ai", "người", "bạn", "ban",
+              "tiền", "tien", "chỗ", "cho", "ngoài", "ngoai", "đường", "duong", "khi", "lâu", "lau"}
+
+
+def _clean_item(p: str) -> str:
+    p = " ".join(p.split())
+    for _ in range(2):
+        p = _LEAD.sub("", p).strip()
+        p = _TRAIL.sub("", " " + p).strip()
+    return p
+
+
+def _allergy_items(chunk: str) -> list[str]:
+    chunk = _ALLERGY_STOP.sub("", " " + chunk).strip()
+    out = []
+    for raw in re.split(r"\s*(?:,|/|\+|&|\bvà\b|\bva\b|\bvới\b|\bvoi\b|\bhay\b|\bhoặc\b|\bhoac\b|\bcùng\b)\s*", chunk):
+        if re.search(r"\d", raw):
+            break  # "dị ứng tôm, 50k, q5" -> hết danh sách
+        p = _clean_item(raw)
+        if not p or p in _NOT_ALLERGEN or p.split()[0] in _NOT_FIRST:
+            continue
+        if len(p.split()) > 4 or len(p) > 30:
+            break
+        out.append(p)
+    return out
+
+
+def _scan(text: str, patterns) -> list[str]:
+    found: list[str] = []
+    for pat, check_negation in patterns:
+        for m in re.finditer(pat, text):
+            if check_negation and _NEGATED_BEFORE.search(text[max(0, m.start() - 25):m.start()]):
+                continue
+            for p in _allergy_items(m.group(1)):
+                if p not in found:
+                    found.append(p)
+    return found
 
 
 def _extract_allergies_fallback(text: str) -> list[str]:
     """Lưới an toàn bắt dị ứng bằng regex (dùng cho cả nhánh Gemini lẫn nhánh regex của /chat)."""
-    low = text.lower()
-    found: list[str] = []
-    for pat in _ALLERGY_PATTERNS:
-        for m in re.finditer(pat, low):
-            chunk = _ALLERGY_STOP.sub("", " " + m.group(1)).strip()
-            # Tách theo "và", "với", ",", "/"
-            for p in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", chunk):
-                p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", p).strip()
-                # "tránh xa trường", "không ăn ở quán đông" -> không phải nguyên liệu
-                if p in _NOT_ALLERGEN or (p.split() or [""])[0] in {"xa", "ở", "tại"}:
-                    continue
-                if 1 <= len(p) <= 30 and p not in found:
-                    found.append(p)
+    import unicodedata
+    low = unicodedata.normalize("NFC", text).lower()
+    found = _scan(low, _ALLERGY_PATTERNS)
+    if remove_accents(low) == low:  # gõ không dấu hoàn toàn
+        for p in _scan(low, _ALLERGY_PATTERNS_FOLDED):
+            if p not in found:
+                found.append(p)
     return found
+
+
+_REMOVE_PATTERNS = [
+    # "bỏ dị ứng tôm", "xoá kiêng hành"
+    r"(?<!\w)(?:bỏ|xoá|xóa|huỷ|hủy|gỡ|bo|xoa|huy|go)\s+(?:dị\s*ứng|di\s*ung|kiêng|kieng)(?:\s+(?:với|voi))?\s*([^.!?;\n]*)",
+    # "hết dị ứng rồi", "không còn dị ứng tôm", "mình không dị ứng gì cả"
+    r"(?<!\w)(?:hết|het|không còn|ko còn|k còn|khong con|không|ko|k|khong|chưa|chua|chả|chẳng|cha|chang)"
+    r"\s+(?:có\s+|co\s+)?(?:bị\s+|bi\s+)?(?:dị\s*ứng|di\s*ung)(?:\s+(?:với|voi))?\s*([^.!?;\n]*)",
+    # "không kiêng gì"
+    r"(?<!\w)(?:không|ko|k|khong|hết|het)\s+(?:kiêng|kieng)\s*([^.!?;\n]*)",
+]
+
+
+def extract_allergy_removals(text: str) -> tuple[list[str], bool]:
+    """Người dùng rút lại dị ứng. Trả về (các món bỏ khỏi danh sách, bỏ hết?)."""
+    import unicodedata
+    low = unicodedata.normalize("NFC", text).lower()
+    items: list[str] = []
+    clear_all = False
+    for pat in _REMOVE_PATTERNS:
+        for m in re.finditer(pat, low):
+            got = _allergy_items(m.group(1))
+            if got:
+                items.extend(g for g in got if g not in items)
+            else:
+                clear_all = True
+    return items, clear_all

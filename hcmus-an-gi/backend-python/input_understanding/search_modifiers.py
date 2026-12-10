@@ -34,15 +34,24 @@ def search_modifiers(message):
         fields["distance_mode"] = "walking"
     elif remove(r"\b(?:theo )?duong chim bay\b"):
         fields["distance_mode"] = "radius"
-    hour = remove(r"\b(?:(?:con |dang )?mo(?: cua)? (?:luc |vao )?|luc )([01]?\d|2[0-3])(?:h|:| gio)([0-5]\d)?\b")
+    hour = remove(r"\b(?:(?:con |dang )?mo(?: cua)? (?:luc |vao )?|luc )([01]?\d|2[0-3])(?:h|:| gio)([0-5]\d)?"
+                  r"(?:\s*(sang|trua|chieu|toi|dem|khuya))?\b")
     if hour:
-        fields["open_at"] = int(hour[1]) * 60 + int(hour[2] or 0)
+        h, part = int(hour[1]), hour[3]
+        # "11h đêm" = 23:00, "7h tối" = 19:00, "2h chiều" = 14:00, "12h đêm" = 00:00
+        if part in ("chieu", "toi") and h < 12:
+            h += 12
+        elif part in ("dem", "khuya"):
+            h = 0 if h == 12 else (h + 12 if 6 <= h < 12 else h)
+        elif part == "trua" and h < 5:
+            h += 12
+        fields["open_at"] = (h % 24) * 60 + int(hour[2] or 0)
     elif remove(r"\b(?:(?:dang|con) mo(?: cua)?(?: bay gio)?|mo cua bay gio)\b"):
         now = datetime.now(timezone(timedelta(hours=7)))
         fields["open_at"] = now.hour * 60 + now.minute
 
     for pref, pattern in [
-        ("khong_cay", r"\b(?:khong|ko|k) cay\b"), ("it_cay", r"\b(?:it|bot) cay\b"),
+        ("khong_cay", r"\b(?:(?:khong|ko|k|hong) (?:an )?(?:(?:duoc|dc|noi) )?cay(?: (?:duoc|dc|noi))?|an cay (?:khong|ko|k) (?:duoc|dc|noi))\b"), ("it_cay", r"\b(?:it|bot) cay\b"),
         ("cay", r"\bcay\b(?! so\b)"), ("chay", r"\b(?:thuan )?chay\b"),
         ("thanh_dam", r"\b(?:thanh dam|it dau mo)\b"),
     ]:
@@ -72,9 +81,12 @@ def search_modifiers(message):
 
 
 def ordinal_choice(message, choices):
-    match = re.search(r"\bmon (?:thu )?(dau tien|dau|nhat|mot|hai|ba|cuoi|[1-9])\b", fold(message))
+    match = re.search(r"\b(?:mon|cai|so|lua chon|option)(?: so)? (?:thu )?(dau tien|dau|nhat|mot|hai|ba|bon|cuoi|sau|[1-9])\b"
+                      r"|^\s*(?:thu )?(dau tien|nhat|hai|ba|[1-9])\s*$", fold(message))
     if not match:
         return None
-    index = {"dau tien": 1, "dau": 1, "nhat": 1, "mot": 1, "hai": 2, "ba": 3, "cuoi": len(choices)}.get(match[1])
-    index = int(match[1]) if index is None else index
+    word = match[1] or match[2]
+    index = {"dau tien": 1, "dau": 1, "nhat": 1, "mot": 1, "hai": 2, "ba": 3, "bon": 4,
+             "cuoi": len(choices), "sau": len(choices)}.get(word)
+    index = int(word) if index is None else index
     return choices[index - 1] if 1 <= index <= len(choices) else ""

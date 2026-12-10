@@ -10,7 +10,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any, Optional
 import re
-from services.ingredient_names import canonical_allergen_list, canonical_ingredient
+from services.ingredient_names import (
+    canonical_allergen_list,
+    canonical_ingredient,
+    expand_allergen_groups,
+    ingredient_groups,
+)
 from services.dish_match import any_dish_matches, dish_matches
 
 import unicodedata
@@ -138,6 +143,10 @@ def normalize_ingredient(s: str) -> str:
     return canonical_ingredient(s)
 
 
+def _contains_word(hay: str, needle: str) -> bool:
+    return bool(needle) and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", hay) is not None
+
+
 def find_dish_allergen_hits(dish: DishCandidate, canon_allergies: set[str]) -> set[str]:
     """
     Trả về tập các chất dị ứng trùng khớp trong thành phần hoặc tên món ăn.
@@ -145,20 +154,23 @@ def find_dish_allergen_hits(dish: DishCandidate, canon_allergies: set[str]) -> s
     if not canon_allergies:
         return set()
 
-    dish_tokens: set[str] = {
-        canonical_ingredient(x) for x in (dish.ingredients or []) if x
-    }
-
-    # Quét thêm trong chính tên món (VD: "Cơm sườn nướng" -> "thịt heo")
-    dish_name_low = (dish.dish_name or "").strip().lower()
-    if dish_name_low:
-        full_canon = canonical_ingredient(dish_name_low)
-        if full_canon:
-            dish_tokens.add(full_canon)
-        for token in dish_name_low.split():
-            c_tok = canonical_ingredient(token)
-            if c_tok:
-                dish_tokens.add(c_tok)
+    canon_allergies = expand_allergen_groups(canon_allergies)
+    pieces = [str(x) for x in (dish.ingredients or []) if x]
+    if dish.dish_name:
+        pieces.append(str(dish.dish_name))
+    dish_tokens: set[str] = set()
+    for piece in pieces:
+        groups = ingredient_groups(piece)
+        dish_tokens |= groups
+        if not groups:
+            dish_tokens.add(canonical_ingredient(piece))
+        # Chất dị ứng ngoài từ điển ("hành", "nấm", "dừa"...): tìm nguyên từ trong chuỗi
+        low = unicodedata.normalize("NFC", piece).lower()
+        accented = _norm_text(low) != low.strip()
+        for a in canon_allergies:
+            a_low = unicodedata.normalize("NFC", a.lower())
+            if _contains_word(low, a_low) or (not accented and _contains_word(low, _norm_text(a_low))):
+                dish_tokens.add(a)
 
     return dish_tokens.intersection(canon_allergies)
 
@@ -188,15 +200,25 @@ def has_allergy_conflict(
 
 
 def is_core_cuisine_allergic(place, canon_allergies):
+    """Tên quán / loại quán lộ rõ chất dị ứng ("Bún Cá Châu Đốc" với dị ứng cá).
+
+    So CÓ dấu khi tên quán có dấu: dị ứng "cá" không chặn "Cà Phê ...", "Cơm Tấm Ca Dao".
+    """
     if not canon_allergies:
         return False
-    hay = f"{_norm_text(place.name)} {_norm_text(place.cuisine)}"
+    canon_allergies = expand_allergen_groups(canon_allergies)
+    raw = unicodedata.normalize("NFC", f"{place.name or ''} {place.cuisine or ''}").lower()
+    accented = _norm_text(raw) != raw.strip()
     for allergen in canon_allergies:
-        a = _norm_text(allergen)
-        if a and re.search(rf"\b{re.escape(a)}\b", hay):
+        a = unicodedata.normalize("NFC", (allergen or "").lower().strip())
+        if not a:
+            continue
+        if _contains_word(raw, a) or (not accented and _contains_word(raw, _norm_text(a))):
+            return True
+        if allergen in ingredient_groups(raw):
             return True
         for kw in CORE_CUISINE_ALLERGEN_MAP.get(allergen, []):
-            if kw in (place.name or "").lower() or kw in (place.cuisine or "").lower():
+            if _contains_word(raw, kw):
                 return True
     return False
 

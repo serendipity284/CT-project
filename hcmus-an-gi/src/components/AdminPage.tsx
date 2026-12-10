@@ -16,13 +16,16 @@ import {
 import { CAMPUSES, type CampusId } from "../lib/campuses";
 import { parseThousand, toThousand, vndShort } from "../lib/contrib-format";
 import { mapsPinUrl } from "../lib/maps";
+import { AdminDeletePlaces } from "./AdminDeletePlaces";
 
-type Tab = "places" | "reports" | "reviews" | "menus";
+type QueueTab = "places" | "reports" | "reviews" | "menus";
+type Tab = QueueTab | "delete";
 const TABS: { key: Tab; label: string }[] = [
   { key: "places", label: "Quán mới" },
   { key: "reports", label: "Báo sai" },
   { key: "reviews", label: "Review gắn cờ" },
   { key: "menus", label: "Bổ sung menu" },
+  { key: "delete", label: "🗑 Xóa quán" },
 ];
 const REJECT_REASONS = ["Quán không có thật / đã đóng cửa", "Trùng quán đã có", "Thông tin sai hoặc thiếu", "Nội dung spam"];
 
@@ -69,7 +72,7 @@ export function AdminPage({ onOpenPlace, onChanged, onCount }: {
   }, [q, onCount]);
 
   /** bỏ 1 mục khỏi danh sách sau khi xử lý xong */
-  function drop<K extends Tab>(key: K, id: number) {
+  function drop<K extends QueueTab>(key: K, id: number) {
     setQ((prev) => {
       if (!prev) return prev;
       const list = (prev[key] as { id: number }[]).filter((x) => x.id !== id);
@@ -90,13 +93,14 @@ export function AdminPage({ onOpenPlace, onChanged, onCount }: {
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key}
             className={tab === t.key ? "is-on" : ""} onClick={() => setTab(t.key)}>
             {t.label}
-            {q && q.counts[t.key] > 0 && <span className="adm-badge">{q.counts[t.key]}</span>}
+            {q && t.key !== "delete" && q.counts[t.key] > 0 && <span className="adm-badge">{q.counts[t.key]}</span>}
           </button>
         ))}
       </div>
       {err && <p className="error">{err}</p>}
       {!q && !err && <p className="muted">Đang tải…</p>}
 
+      {tab === "delete" && <AdminDeletePlaces onChanged={onChanged} />}
       {q && tab === "places" && (
         q.places.length ? q.places.map((p) => (
           <PendingPlaceCard key={p.id} p={p} onOpenPlace={onOpenPlace}

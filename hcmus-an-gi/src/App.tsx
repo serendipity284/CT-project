@@ -148,9 +148,11 @@ const ALLERGEN_SYNONYMS: Record<string, string[]> = {
     "thit ga", "ga", "canh ga", "dui ga", "uc ga", "chan ga", "long ga",
     "ga xe", "ga ran", "ga nuong",
   ],
+  // Hải sản có vỏ / mực. Cá là nhóm riêng ("ca") giống backend (services/ingredient_names.py),
+  // nếu không thì dị ứng hải sản sẽ ẩn mọi món có nước mắm.
   "hai san": [
     "hai san", "tom", "cua", "ghe", "muc", "bach tuoc", "ngheu", "so", "oc",
-    "hau", "ca", "mam tom", "mam ruoc", "nuoc mam", "cha ca", "tom kho", "tep",
+    "hau", "mam tom", "mam ruoc", "tom kho", "tep", "cha cua", "rieu cua", "gach cua", "cha tom",
   ],
   "tom": ["tom", "tom kho", "tep", "mam tom", "mam ruoc", "cha tom"],
   "cua": ["cua", "gach cua", "cha cua", "rieu cua"],
@@ -199,6 +201,35 @@ function expandAllergies(allergies: string[]): string[] {
   return Array.from(expanded);
 }
 
+/**
+ * Từ khoá bỏ dấu trùng với từ thường khi bỏ dấu ("ca": cá / cà phê / cả, "nam": nấm / nam vang,
+ * "chao": chao / cháo, "toi": tỏi / tôi...). Văn bản CÓ dấu thì so đúng dạng có dấu.
+ */
+const ACCENTED_FORMS: Record<string, string[]> = {
+  ca: ["cá"], bo: ["bò"], ga: ["gà"], tom: ["tôm"], cua: ["cua"], nam: ["nấm"], chao: ["chao"],
+  toi: ["tỏi"], gio: ["giò"], cha: ["chả"], bi: ["bì"], lon: ["lợn"], so: ["sò"], tuong: ["tương"],
+  oc: ["ốc"], trung: ["trứng"], sua: ["sữa"], muc: ["mực"], lac: ["lạc"], hanh: ["hành"], ngo: ["ngò"],
+  tep: ["tép"], hau: ["hàu"], ghe: ["ghẹ"], mam: ["mắm"], ruoc: ["ruốc"], kem: ["kem"], nem: ["nem"],
+  gau: ["gầu"], "la lot": ["lá lốt"], "bo vien": ["bò viên"],
+  "ca vien": ["cá viên"], "cha ca": ["chả cá"], "cha cua": ["chả cua"], "dau hu": ["đậu hũ"],
+  "dau phu": ["đậu phụ"], "tau hu": ["tàu hũ"], "pho mai": ["phô mai"], "bo sua": ["bơ sữa"],
+  "nuoc mam": ["nước mắm"], "mam tom": ["mắm tôm"], "tom kho": ["tôm khô"],
+};
+
+function hasMarks(text: string): boolean {
+  return text.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[\u0300-\u036f]/g, "") !== text.toLowerCase();
+}
+
+/** Văn bản (tên món, nguyên liệu) có chứa từ khoá dị ứng (bỏ dấu) hay không, tôn trọng dấu khi có. */
+function textHasAllergen(raw: string, keyword: string): boolean {
+  const forms = ACCENTED_FORMS[keyword];
+  if (forms && hasMarks(raw)) {
+    const low = raw.toLowerCase().normalize("NFC");
+    return forms.some((f) => containsKeyword(low, f));
+  }
+  return containsKeyword(normalizeText(raw), keyword);
+}
+
 /** So khớp theo ranh giới từ (tránh "bo" dính nhầm vào "bo vien" hoặc "bi" dính nhầm vào "bi do") */
 function containsKeyword(haystack: string, keyword: string): boolean {
   if (!keyword) return false;
@@ -206,16 +237,27 @@ function containsKeyword(haystack: string, keyword: string): boolean {
   return new RegExp(`(?:^|\\s|[,;/()-])${escaped}(?:$|\\s|[,;/()-])`).test(haystack);
 }
 
+const NOT_ALLERGEN = new Set([
+  "cay", "chay", "man", "ngot", "sang", "trua", "toi nay", "khuya", "xa", "nhieu", "gi", "j", "roi",
+  "duoc", "dc", "het", "thoi", "do cay", "mon cay", "moi thu", "gi ca", "gi het", "gi dau",
+]);
 function extractChatAllergies(text: string): string[] {
+  // Chỉ dùng khi KHÔNG có backend (backend tự hiểu dị ứng, kể cả rút lại dị ứng)
   const m = text.match(
-    /(?:dị ứng|di ung|không ăn được|khong an duoc|kiêng|kieng|tránh|tranh)\s+(?:với\s+|voi\s+|món\s+|mon\s+)?([^,.!?]+)/i
+    /(?:dị ứng|di ung|không ăn được|khong an duoc|kiêng|kieng|tránh|tranh)\s+(?:với\s+|voi\s+|món\s+|mon\s+)?([^.!?]+)/i
   );
   if (!m) return [];
-  return m[1]
-    .split(/\s+(?:cho|giúp|tìm|ở|tại|gần)\b/i)[0]   // cắt "cho mình quán..." nếu không có dấu phẩy
-    .split(/\s*(?:,|và|va|hoặc|hoac|hay|\+)\s*/i)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2);
+  const before = normalizeText(text.slice(0, m.index ?? 0));
+  if (/(?:khong|ko|k|chang|chua|het|bo|xoa|huy)(?:\s+(?:con|co|bi|tung))*\s*$/.test(before)) return [];
+  const out: string[] = [];
+  for (const raw of m[1]
+    .split(/\s+(?:cho|giúp|tìm|ở|tại|gần|nhưng|mà|trong|dưới)\b/i)[0]
+    .split(/\s*(?:,|và|va|hoặc|hoac|hay|với|\+)\s*/i)) {
+    if (/\d/.test(raw)) break;
+    const item = raw.replace(/\s+(?:nhé|nha|ạ|đâu|hết|nào|gì|cả|rồi|nữa|luôn|được|đc|đi)+\s*$/i, "").trim();
+    if (item.length >= 2 && !NOT_ALLERGEN.has(normalizeText(item))) out.push(item);
+  }
+  return out;
 }
 /** 2. Kiểm tra một MÓN cụ thể có chứa thành phần dị ứng hay không */
 function isDishAllergic(
@@ -233,8 +275,8 @@ function isDishAllergic(
 
   const expandedAllergies = expandAllergies(targetAllergies);
   if (expandedAllergies.length === 0) return false;
-  const hay = normalizeText([dish.name ?? "", ...(dish.ingredients ?? [])].join(" "));
-  return expandedAllergies.some((a) => containsKeyword(hay, a));
+  const pieces = [dish.name ?? "", ...(dish.ingredients ?? [])].filter(Boolean);
+  return expandedAllergies.some((a) => pieces.some((piece) => textHasAllergen(piece, a)));
 }
 
 function shouldExcludePlace(place: Place, allergies: string[], preference?: string): boolean {
@@ -252,8 +294,8 @@ function shouldExcludePlace(place: Place, allergies: string[], preference?: stri
   const expandedAllergies = expandAllergies(tier1Allergies);
 
   if (expandedAllergies.length > 0) {
-    const placeHeader = normalizeText(`${place.name} ${place.cuisine}`);
-    if (expandedAllergies.some((a) => containsKeyword(placeHeader, a))) return true;
+    const placeHeader = `${place.name} ${place.cuisine ?? ""}`;
+    if (expandedAllergies.some((a) => textHasAllergen(placeHeader, a))) return true;
   }
 
   const dishes = (place as Place & { dishes?: ApiDish[] }).dishes ?? [];
@@ -1143,7 +1185,9 @@ export default function App() {
     async function sendChat(text: string) {
     const clean = text.trim();
     if (!clean) return;
-    const mentionedAllergies = extractChatAllergies(clean);
+    // Có backend: để server hiểu dị ứng (bắt phủ định "không dị ứng gì", rút lại "bỏ dị ứng tôm").
+    // Tách thô ở client chỉ dùng cho chế độ không có backend.
+    const mentionedAllergies = useApi ? [] : extractChatAllergies(clean);
     if (mentionedAllergies.length > 0) {
       setChatAllergies((prev) => Array.from(new Set([...prev, ...mentionedAllergies])));
     }
@@ -1229,8 +1273,11 @@ export default function App() {
 
           const activeCampus = nextIntent.campus ?? campus;
           const origin = activeCampus === campus ? userLoc.origin : CAMPUSES[activeCampus];
+          // allAllergies ở đây là state CŨ (chưa có lượt này): dùng dị ứng khảo sát + danh sách server vừa trả
+          // để dị ứng vừa rút lại ("bỏ dị ứng tôm") không bị lọc tiếp.
+          const surveyAllergies = allAllergies.filter((a) => !chatAllergies.includes(a));
           const mergedAllergies = Array.from(
-            new Set([...allAllergies, ...mentionedAllergies, ...(result.allergies ?? [])])
+            new Set([...surveyAllergies, ...mentionedAllergies, ...(result.allergies ?? [])])
           );
 
           try {
@@ -1693,6 +1740,12 @@ export default function App() {
           <PlacePage
             key={sidePanel ? "panel" : "page"}
             dishCount={activeInfo.dishes.length}
+            onDeleted={() => {
+              // admin vừa ẩn quán: đóng trang quán, quay về màn trước, tải lại danh sách
+              setActiveId(null);
+              setScreen(placeReturn === "chat" ? "chat" : "classic");
+              void loadFromApi();
+            }}
             onMenuAdded={async () => {
               const id = active.id;
               setActiveInfo(await fetchPlaceInfo(id).catch(() => activeInfo));
@@ -2471,4 +2524,4 @@ function SavedPlaceDetail({
       <PlaceInfoText place={place} info={{ dishes: place.dishes, menu_meta: place.menu_meta ?? null }} />
     </div>
   );
-}
+}
