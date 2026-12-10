@@ -565,6 +565,8 @@ export const fetchCuratedReviews = (placeId: number) =>
 export const addCuratedReview = (b: {
     place_id: number; source: ReviewSource; author_name?: string;
     rating?: number | null; body: string; source_url?: string;
+    /** ngày người đó viết đánh giá ở nguồn gốc (YYYY-MM-DD) */
+    reviewed_at?: string;
 }) => req<{ ok: boolean; id: number }>("/curated-reviews", { method: "POST", body: JSON.stringify(b) });
 
 export const deleteCuratedReview = (id: number) =>
