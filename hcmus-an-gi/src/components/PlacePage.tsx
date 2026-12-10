@@ -335,7 +335,7 @@ export function PlacePage({
                   onNoData={() => setShowForm(true)}
                 />
                 {showForm && (getApiUser() ? (
-                  <AlleyContribute placeId={place.id} campus={campus} onDone={() => setShowForm(false)} />
+                  <AlleyContribute placeId={place.id} campus={campus} placePos={{ lat: place.lat, lng: place.lng }} onDone={() => setShowForm(false)} />
                 ) : (
                   <p className="hx-muted">Đăng nhập để đóng góp đường đi trong hẻm.</p>
                 ))}
@@ -439,4 +439,4 @@ function QuickReviewBox({
       )}
     </form>
   );
-}
+}

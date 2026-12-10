@@ -14,9 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from routers.heana import get_current_user_id, get_db_connection
-from services.alley_contrib import plan_chain
+from services.alley_contrib import haversine_m, plan_chain
 
 router = APIRouter(tags=["HEANA-Alley"])
+
+# Cổng hẻm phải nằm trong bán kính này quanh quán
+MAX_ENTRANCE_DIST_M = 1000
 
 VN_LAT = dict(ge=8, le=24)
 VN_LNG = dict(ge=102, le=110)
@@ -135,6 +138,15 @@ def contribute_route(body: AlleyRouteIn, user_id: Optional[str] = Depends(get_cu
             ent_pos = (e.lat, e.lng)
 
         eatery_pos = (float(place["lat"]), float(place["lng"]))
+
+        # Cổng hẻm phải ở gần quán (chặn ghim nhầm hoặc gọi API với tọa độ vô lý)
+        ent_dist = haversine_m(*ent_pos, *eatery_pos)
+        if ent_dist > MAX_ENTRANCE_DIST_M:
+            raise HTTPException(
+                400,
+                f"Cổng hẻm cách quán ~{round(ent_dist)} m, quá xa "
+                f"(tối đa {MAX_ENTRANCE_DIST_M} m). Kiểm tra lại vị trí đã ghim.",
+            )
 
         points, edges = plan_chain(
             ent_pos,
