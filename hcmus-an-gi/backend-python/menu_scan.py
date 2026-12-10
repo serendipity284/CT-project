@@ -12,7 +12,7 @@ from google.genai import types
 
 # Model mac dinh + danh sach du phong. Gemini hay ngung model cu, nen neu model dau
 # bao 404/khong ton tai thi thu model ke tiep. Co the ep model bang GEMINI_MODEL trong .env.
-FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash"]
 
 PROMPT = """Ban la OCR menu quan an Viet Nam cho sinh vien.
 Cac anh gui kem la CAC TRANG CUA CUNG MOT MENU (co the chet, nghieng, chup bang dien thoai).
@@ -23,6 +23,7 @@ Tra ve DUNG JSON (khong markdown) theo schema:
   "phone": "so dien thoai neu co, else null",
   "hours": "gio mo cua neu co tren menu, else null",
   "address_hint": "dia chi neu co tren menu, else null",
+  "cuisine_hint": "loai mon CHINH cua quan, 1-3 tu, viet tieng Viet CO DAU (Cơm, Bún, Phở, Bánh mì, Trà sữa, Lẩu, Ăn vặt...), suy tu ten quan va da so mon",
   "currency": "VND",
   "dishes": [
     {"name": "ten mon", "price": 35000, "category": "nhom mon (Com, Mi, Nuoc uong, Topping...) hoac null", "note": "size/ghi chu ngan hoac null"}
@@ -151,6 +152,7 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
         "phone": opt("phone", 60),
         "hours": opt("hours"),
         "address_hint": opt("address_hint", 500),
+        "cuisine_hint": opt("cuisine_hint", 80),
         "currency": data.get("currency") or "VND",
         "dishes": cleaned,
         "notes": notes,
@@ -160,4 +162,4 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
 
 def scan_menu_image(image_bytes: bytes, mime: str = "image/jpeg") -> dict[str, Any]:
     """Giu ham cu cho code goi mot anh."""
-    return scan_menu_images([(image_bytes, mime)])
+    return scan_menu_images([(image_bytes, mime)])

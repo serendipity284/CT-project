@@ -4,6 +4,9 @@ import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
 import { distanceLabel } from "../lib/walking";
 import { AccountMenu } from "./AccountMenu";
+import { CriteriaBar, OpenBadge, SortBar, StarterPanel, TypingBubble, type Criterion, type ListSort } from "./ChatExtras";
+import { openStatus } from "../lib/open-status";
+import type { ViewedPlace } from "../lib/view-history";
 
 export type NavTarget = "chat" | "list" | "contribute" | "me";
 
@@ -37,6 +40,25 @@ type Props = {
     onReroll: () => void;
     userAvatar?: string | null;
     onProfile: () => void;
+    /** Desktop: quán đang mở ở khung chi tiết bên phải (null = khung đóng) */
+    sidePlaceId?: number | null;
+    /** đang chờ backend/Gemini trả lời */
+    busy?: boolean;
+    /** số quán tối đa hiện trong danh sách */
+    listLimit?: number;
+    /** App: người dùng chưa gửi câu chat nào -> hiện câu mẫu / xem lại gần đây */
+    showStarter?: boolean;
+    criteria?: Criterion[];
+    onRemoveCriterion?: (key: string) => void;
+    listSort?: ListSort;
+    onListSort?: (s: ListSort) => void;
+    recent?: ViewedPlace[];
+    nudge?: { cuisine: string; count: number; alternatives: string[] } | null;
+    /** Desktop: bản đồ kết quả bên phải đang mở / có thể mở */
+    sideMapOpen?: boolean;
+    canShowMap?: boolean;
+    onShowMap?: () => void;
+    onHoverPlace?: (id: number | null) => void;
 };
 
 /** Logo bot: nắp cloche + muỗng + nĩa (giống mockup). */
@@ -81,8 +103,19 @@ function Star() {
 }
 
 export function ChatHome({
-    userName, userAvatar, onProfile, distanceStatus, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat
+    userName, userAvatar, onProfile, distanceStatus, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat, sidePlaceId = null,
+    busy = false, listLimit = 15, showStarter: starterAllowed = true, criteria = [], onRemoveCriterion, listSort = "best", onListSort, recent = [], nudge = null,
+    sideMapOpen = false, canShowMap = false, onShowMap, onHoverPlace,
 }: Props) {
+    // cập nhật nhãn "Đang mở / Sắp đóng" mỗi phút
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+      const t = window.setInterval(() => setNow(new Date()), 60_000);
+      return () => window.clearInterval(t);
+    }, []);
+    const hasList = turns.some((t) => t.list);
+    const lastTurn = turns[turns.length - 1];
+    const showStarter = starterAllowed && !busy && !hasList && !lastTurn?.choices && !lastTurn?.suggestion;
     const [open, setOpen] = useState(false);
 
   // popup bên phải danh sách: quán đang chọn + vị trí dọc (px, tính từ đầu khung danh sách)
@@ -104,11 +137,7 @@ export function ChatHome({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns.length]);
-    // chat đổi (kể cả reset) -> đóng popup "Chi tiết / Chỉ đường" của danh sách cũ
-  useEffect(() => {
-    setPop(null);
-  }, [turns]);
+  }, [turns.length, busy]);
     // chat đổi (kể cả reset) -> đóng popup "Chi tiết / Chỉ đường" của danh sách cũ
   useEffect(() => {
     setPop(null);
@@ -120,7 +149,7 @@ export function ChatHome({
   };
 
   return (
-    <div className="hx-app">
+    <div className={sidePlaceId != null || sideMapOpen ? "hx-app has-side" : "hx-app"}>
       <header className="hx-header">
         <h1 className="hx-logo">HCMUS ĂN GÌ</h1>
               <div className="hx-auth">
@@ -181,7 +210,7 @@ export function ChatHome({
                 ? t.picks
                     .map((id) => results.find((p) => p.id === id))
                     .filter((p): p is ResultPlace => !!p)
-                : results.slice(0, 15);
+                : results.slice(0, listLimit);
               return (
                 <div key={i} className="hx-block">
                   <div className={t.role === "bot" ? "hx-row bot" : "hx-row me"}>
@@ -206,6 +235,15 @@ export function ChatHome({
                       )}
                   {isLastList && (
                     <div className="hx-results-wrap" ref={wrapRef}>
+                      <CriteriaBar items={criteria} onRemove={(k) => onRemoveCriterion?.(k)} disabled={busy} />
+                      {!t.picks && (
+                        <div className="hx-listbar">
+                          {onListSort && <SortBar value={listSort} onChange={onListSort} />}
+                          {canShowMap && !sideMapOpen && onShowMap && (
+                            <button type="button" className="hx-mapbtn" onClick={onShowMap}>🗺 Xem bản đồ</button>
+                          )}
+                        </div>
+                      )}
                       <div className="hx-results" onScroll={(e) => {
                           if (Math.abs(e.currentTarget.scrollTop - popScroll.current) > 4) setPop(null);
                         }}>
@@ -213,27 +251,32 @@ export function ChatHome({
                         {shown.length === 0 && !distanceStatus && (
                           <p className="hx-empty">Không tìm thấy quán phù hợp. Bạn thử kiểm tra tên quán, ngân sách hoặc khoảng cách nhé.</p>
                         )}
-                        {shown.map((p) => {
+                        {shown.map((p, idx) => {
                           const r = ratings[p.id];
                           return (
                             <button
                               key={p.id}
                               type="button"
-                              className={pop?.id === p.id ? "hx-card is-open" : "hx-card"}
+                              className={pop?.id === p.id || sidePlaceId === p.id ? "hx-card is-open" : "hx-card"}
                               aria-expanded={pop?.id === p.id}
                               onClick={(e) => togglePop(p.id, e.currentTarget)}
+                              onMouseEnter={() => onHoverPlace?.(p.id)}
+                              onMouseLeave={() => onHoverPlace?.(null)}
+                              onFocus={() => onHoverPlace?.(p.id)}
                             >
                               <div className="hx-card-info">
-                                <strong className="hx-card-name">{p.name}</strong>
+                                <strong className="hx-card-name">{sideMapOpen && <span className="hx-num" title="Số trên bản đồ">{idx + 1}</span>}{p.name} <OpenBadge status={openStatus(p.hours, now)} /></strong>
                                 <span className="hx-card-price">{p.matchedDish ?? priceShort(p)}</span>
                                 <div className="hx-card-meta">
                                   {p.allergyWarning && (
   <span className="hx-card-warn" title={p.allergyWarning}>⚠ {p.allergyWarning}</span>
 )}
-                                  <span className="hx-rate">
-                                    {r ? r.avg.toFixed(1) : "—"} <Star />
-                                  </span>
-                                  <span title={p.distanceKind === "walking" ? "Quãng đi bộ thật từ cổng trường gần nhất" : "Đường chim bay (chưa tính được đường đi bộ)"}>
+                                  {r ? (
+                                    <span className="hx-rate">{r.avg.toFixed(1)} <Star /></span>
+                                  ) : (
+                                    <span className="hx-rate is-empty">Chưa có đánh giá</span>
+                                  )}
+                                  <span className="hx-dist" title={p.distanceKind === "walking" ? "Quãng đi bộ thật từ cổng trường gần nhất" : "Đường chim bay (chưa tính được đường đi bộ)"}>
                                     {distanceLabel(p.meters, p.distanceKind)}
                                   </span>
                                 </div>
@@ -265,10 +308,19 @@ export function ChatHome({
                 </div>
               );
             })}
+            {busy && <TypingBubble />}
+            {showStarter && (
+              <StarterPanel
+                onSend={onSend}
+                recent={recent}
+                nudge={nudge}
+                onOpenRecent={(id) => onOpenPlace(id, "detail")}
+              />
+            )}
             <div ref={endRef} />
           </div>
 
-                  <div className="hx-choices">
+                  <div className="hx-choices hx-quick">
                       <button type="button" onClick={() => {
                         onNewChat();
                         setOpen(false);
@@ -282,6 +334,7 @@ export function ChatHome({
             className="hx-composer"
             onSubmit={(e) => {
               e.preventDefault();
+              if (busy) return; // đang chờ trả lời: không gửi chồng
               onSend(draft);
             }}
           >
@@ -292,7 +345,7 @@ export function ChatHome({
               placeholder="Quận 5, dưới 35k, 400m…"
               aria-label="Nhập câu hỏi"
             />
-            <button type="submit" aria-label="Gửi"><Send size={20} /></button>
+            <button type="submit" aria-label="Gửi" disabled={busy || !draft.trim()} title={busy ? "Đang trả lời…" : undefined}><Send size={20} /></button>
           </form>
         </main>
       </div>

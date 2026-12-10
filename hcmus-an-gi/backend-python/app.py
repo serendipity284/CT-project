@@ -62,7 +62,7 @@ from input_understanding.translation import translate_for_regex
 from input_understanding.slang import fallback_emotion, normalize_slang
 from input_understanding.search_modifiers import search_modifiers, ordinal_choice
 from input_understanding.schemas import ExtractedIntent
-from input_understanding.extractor import extract_intent
+from input_understanding.extractor import extract_intent, _extract_allergies_fallback
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
 from input_understanding.normalizer import parse_budget_bounds
@@ -78,13 +78,15 @@ from services.ingredient_names import (
 _sa = (os.getenv("FIREBASE_SERVICE_ACCOUNT") or "").strip().strip('"').strip("'")
 if not firebase_admin._apps:
     if not _sa:
-        raise RuntimeError("Khong doc duoc FIREBASE_SERVICE_ACCOUNT tu .env (kiem tra ten bien, file .env co luu chua)")
-    _sa_path = Path(_sa)
-    if not _sa_path.is_absolute():
-        _sa_path = Path(__file__).resolve().parent / _sa_path   # tinh theo thu muc cua app.py
-    if not _sa_path.exists():
-        raise RuntimeError(f"Khong thay file Firebase JSON tai: {_sa_path}")
-    firebase_admin.initialize_app(credentials.Certificate(str(_sa_path)))
+        # Khong chan ca server: chi dang nhap Firebase bi tat (pytest / may thanh vien chua co file JSON)
+        print("[FIREBASE] Thieu FIREBASE_SERVICE_ACCOUNT trong .env -> tat dang nhap Firebase")
+    else:
+        _sa_path = Path(_sa)
+        if not _sa_path.is_absolute():
+            _sa_path = Path(__file__).resolve().parent / _sa_path   # tinh theo thu muc cua app.py
+        if not _sa_path.exists():
+            raise RuntimeError(f"Khong thay file Firebase JSON tai: {_sa_path}")
+        firebase_admin.initialize_app(credentials.Certificate(str(_sa_path)))
 
 
 load_dotenv()
@@ -214,6 +216,21 @@ def ensure_place_menu_columns():
     finally:
         cur.close()
         conn.close()
+@app.on_event("startup")
+def ensure_contribution_tables():
+    """Cột places.note / contributed_by, bảng contribute_events (rate limit), place_reports (báo sai)."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    try:
+        ensure_contribution_schema(conn, MYSQL["database"])
+    except mysql.connector.Error as e:
+        print("[CONTRIBUTION SCHEMA]", e)
+    finally:
+        conn.close()
+
+
 @app.on_event("shutdown")
 def stop_ingredient_scan():
     app.state.ingredient_scan_stop.set()
@@ -657,7 +674,10 @@ def fetch_menu(cur, place_ids):
     return dishes, meta
 
 
-from services.dish_match import any_dish_matches
+from services.dish_match import any_dish_matches, dish_matches
+from services.contribution import (
+    REPORT_KINDS, check_rate_db, ensure_contribution_schema, find_duplicates, place_trust, record_rate_db,
+)
 from services.walking import CAMPUS_GATES, campus_distances, origin_distances, gate_by_id
 
 # Toạ độ gốc = cổng chính của từng cơ sở (OSM). Khoảng cách thật tính theo cổng gần nhất (services/walking.py).
@@ -775,8 +795,25 @@ def _find_google_place_id(name: str, address: str, lat: float, lng: float) -> Op
     return places[0]["id"] if places else None
 
 
+_GREVIEW_CACHE: dict[int, tuple[float, dict]] = {}
+GREVIEW_TTL = 12 * 3600  # Places API (có reviews) tính phí theo lượt -> giữ kết quả 12 giờ
+
+
 @app.get("/places/{place_id}/google-reviews")
 def google_reviews(place_id: int):
+    hit = _GREVIEW_CACHE.get(place_id)
+    if hit and time.time() - hit[0] < GREVIEW_TTL:
+        return hit[1]
+    try:
+        out = _google_reviews_uncached(place_id)
+    except httpx.HTTPError as e:
+        print("[GOOGLE REVIEWS]", type(e).__name__, e)
+        raise HTTPException(502, "Không lấy được đánh giá từ Google Maps lúc này")
+    _GREVIEW_CACHE[place_id] = (time.time(), out)
+    return out
+
+
+def _google_reviews_uncached(place_id: int) -> dict:
     if not GOOGLE_KEY:
         raise HTTPException(503, "Chua cau hinh GOOGLE_MAPS_API_KEY")
     conn = get_conn()
@@ -826,6 +863,8 @@ def google_reviews(place_id: int):
 
 @app.post("/auth/firebase")
 def firebase_login(body: FirebaseIn):
+    if not firebase_admin._apps:
+        raise HTTPException(503, "Server chua cau hinh Firebase (FIREBASE_SERVICE_ACCOUNT)")
     try:
         d = fb_auth.verify_id_token(body.id_token, clock_skew_seconds=10)
     except Exception as e:
@@ -881,7 +920,7 @@ def list_places(
     try:
         sql = (
             "SELECT id, name, campus, lat, lng, alley_entrance_lat, alley_entrance_lng, "
-            "price_min, price_max, cuisine, address, hours_text AS hours "
+            "price_min, price_max, cuisine, address, note, hours_text AS hours "
             "FROM places WHERE campus = %s AND is_active = 1"
         )
         params: list[Any] = [campus]
@@ -953,7 +992,7 @@ def list_places(
                 "price_min": int(p["price_min"]), 
                 "price_max": int(p["price_max"]),
                 "cuisine": p["cuisine"],
-                "address": p["address"],
+                **_split_address(p["address"], p.get("note")),
                 "hours": p["hours"],
                 "meters": round(meters),
                 "distance_kind": w["kind"] if w else "straight",
@@ -963,6 +1002,14 @@ def list_places(
         )
     out.sort(key=lambda x: x["meters"])
     return out
+
+def _split_address(address: Optional[str], note: Optional[str]) -> dict:
+    """Dữ liệu cũ lưu "địa chỉ | ghi chú" chung 1 cột -> tách ra khi trả về."""
+    addr = address or ""
+    if not note and " | " in addr:
+        addr, note = addr.split(" | ", 1)
+    return {"address": addr.strip(), "note": (note or "").strip() or None}
+
 
 class DistancesIn(BaseModel):
     campus: Literal["q5", "lang"]
@@ -1181,20 +1228,90 @@ def list_reviews(place_id: Optional[int] = None):
         conn.close()
 
 
+# Điểm của quán = trung bình các review SẠCH, mỗi người chỉ tính review mới nhất.
+_RATING_SQL = (
+    "SELECT ROUND(AVG(r.rating), 2) AS avg, COUNT(*) AS n FROM reviews r "
+    "WHERE r.place_id = %s AND COALESCE(r.moderation_status, 'clean') = 'clean' "
+    "AND r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.place_id = r.place_id AND r2.user_id = r.user_id)"
+)
+
+
+def _refresh_place_rating(cur, place_id: int) -> None:
+    """Cập nhật places.rating_avg / rating_count (dùng cho xếp hạng phía server, trước đây không bao giờ đổi)."""
+    cur.execute(_RATING_SQL, (place_id,))
+    row = cur.fetchone()
+    avg, n = (row["avg"], row["n"]) if isinstance(row, dict) else row
+    cur.execute("UPDATE places SET rating_avg=%s, rating_count=%s WHERE id=%s", (avg or 0, n or 0, place_id))
+
+
+@app.on_event("startup")
+def refresh_all_place_ratings():
+    """Đồng bộ điểm cho các review cũ đã có trong DB."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT DISTINCT place_id FROM reviews")
+        for (pid,) in cur.fetchall():
+            _refresh_place_rating(cur, pid)
+        conn.commit()
+    except mysql.connector.Error as e:
+        print("[RATING REFRESH]", e)
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/reviews/summary")
+def reviews_summary():
+    """{place_id: {avg, count}} — chỉ review sạch, mỗi người 1 review mới nhất / quán."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT r.place_id, ROUND(AVG(r.rating), 2) AS avg, COUNT(*) AS n FROM reviews r "
+            "WHERE COALESCE(r.moderation_status, 'clean') = 'clean' "
+            "AND r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.place_id = r.place_id AND r2.user_id = r.user_id) "
+            "GROUP BY r.place_id"
+        )
+        return {str(r["place_id"]): {"avg": float(r["avg"]), "count": int(r["n"])} for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+
 @app.post("/reviews")
 def add_review(body: ReviewIn, user: dict = Depends(verified_user)):
+    """Mỗi người 1 review / quán: viết lại thì cập nhật review cũ (trước đây 1 người spam được nhiều sao)."""
     clean_body = body.body.strip()
     status = classify_review_moderation(clean_body)
     conn = get_conn()
     cur = conn.cursor()
     try:
+        cur.execute("SELECT id FROM places WHERE id=%s", (body.place_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Không tìm thấy quán")
         cur.execute(
-            "INSERT INTO reviews (place_id, user_id, rating, body, moderation_status) "
-            "VALUES (%s, %s, %s, %s, %s)",
-            (body.place_id, user["id"], body.rating, clean_body, status),
+            "SELECT id FROM reviews WHERE place_id=%s AND user_id=%s ORDER BY id DESC LIMIT 1",
+            (body.place_id, user["id"]),
         )
+        old = cur.fetchone()
+        if old:
+            cur.execute(
+                "UPDATE reviews SET rating=%s, body=%s, moderation_status=%s, created_at=CURRENT_TIMESTAMP WHERE id=%s",
+                (body.rating, clean_body, status, old[0]),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO reviews (place_id, user_id, rating, body, moderation_status) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (body.place_id, user["id"], body.rating, clean_body, status),
+            )
+        _refresh_place_rating(cur, body.place_id)
         conn.commit()
-        return {"ok": True, "moderation_status": status}
+        return {"ok": True, "moderation_status": status, "updated": bool(old)}
     finally:
         cur.close()
         conn.close()
@@ -1412,6 +1529,47 @@ class ChatBody(BaseModel):
     turn_count: Optional[int] = None
 
 
+_IDEA_SKIP_HEAD = re.compile(r"^(?:quán|quan|tiệm|tiem|nhà|nha|bếp|bep|cô|co|chú|chu|bà|ba|ông|ong|dì|di|anh|chị|chi)\b", re.I)
+_RESULT_LIMIT = re.compile(
+    r"(?:chỉ|còn|còn lại|lấy|gợi ý|hiện|tối đa|top|cho (?:mình|tôi|em|tui))\s+(?:lại\s+)?(\d{1,2})\s*quán"
+    r"|(?<![\d.,])(\d{1,2})\s*quán\s+(?:thôi|thui|là đủ|là được|đủ rồi)"
+)
+_IDEA_ASK = re.compile(r"\b(?:goi y|de xuat|recommend)\b.*\bmon\b|\bmon (?:an )?khac\b|\bnen an (?:mon )?gi\b|\bdoi mon\b")
+
+
+def _catalog_dish_heads(campus: Optional[str]) -> list[str]:
+    """Các 'đầu món' phổ biến nhất trong thực đơn đang có ("phở bò", "cơm tấm"...), nhiều quán bán trước."""
+    from collections import Counter
+    names = _catalog_names.get(campus or "", ()) or tuple(n for c in _catalog_names.values() for n in c)
+    count: Counter[str] = Counter()
+    for name in names:
+        words = name.strip().lower().split()
+        if len(words) >= 2 and not _IDEA_SKIP_HEAD.match(name.strip()):
+            count[" ".join(words[:2])] += 1
+    return [head for head, _ in count.most_common()]
+
+
+def _dish_ideas(candidates: list[str], campus: Optional[str], n: int, avoid: list[str]) -> list[str]:
+    """Giữ món không dính dị ứng / món vừa tìm và CÓ trong thực đơn; thiếu thì bù bằng món phổ biến trong DB."""
+    def blocked(dish: str) -> bool:
+        return any(a and (dish_matches(a, dish) or dish_matches(dish, a)) for a in avoid)
+    catalog = _catalog_names.get(campus or "", ()) or tuple(x for c in _catalog_names.values() for x in c)
+    ideas: list[str] = []
+    for dish in candidates:
+        dish = dish.strip()
+        if not dish or blocked(dish) or any(dish_matches(dish, i) or dish_matches(i, dish) for i in ideas):
+            continue
+        if catalog and not any_dish_matches(dish, catalog):
+            continue  # Gemini gợi ý món không quán nào bán -> bỏ, tránh danh sách rỗng
+        ideas.append(dish)
+    for head in _catalog_dish_heads(campus):
+        if len(ideas) >= n:
+            break
+        if not blocked(head) and not any(dish_matches(head, i) or dish_matches(i, head) for i in ideas):
+            ideas.append(head)
+    return ideas[:n]
+
+
 def _build_emotion_reply(intent: dict) -> tuple[Optional[str], list[str]]:
     """
     Tạo câu trả lời cảm xúc nếu intent là emotion_based_food_suggestion.
@@ -1460,8 +1618,20 @@ def _resolve_search_offer(message: str):
 _DISH_ATTR_PREFS = {"cay", "khong_cay", "it_cay", "thanh_dam"}
 
 
+_chat_events: dict[str, list[float]] = {}
+CHAT_PER_MINUTE = 20
+
+
 @app.post("/chat")
-def chat(body: ChatBody):
+def chat(body: ChatBody, request: Request):
+    # /chat không cần đăng nhập nhưng mỗi lượt gọi Gemini -> chặn spam làm cạn quota (theo IP)
+    ip = _client_ip(request)
+    now = time.time()
+    q = [t for t in _chat_events.get(ip, []) if now - t < 60]
+    if len(q) >= CHAT_PER_MINUTE:
+        raise HTTPException(429, "Bạn nhắn hơi nhanh, đợi vài giây rồi thử lại nhé.")
+    q.append(now)
+    _chat_events[ip] = q
     return _chat_turn(body, regex_only=False)
 
 
@@ -1531,6 +1701,8 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     food_options = []
     generated_foods = []
     generated_reply = None
+    idea_request: Optional[tuple[list[str], int]] = None  # (món Gemini gợi ý, số món muốn)
+    result_limit: Optional[int] = None  # "chỉ 5 quán thôi" -> frontend chỉ hiện 5 quán
     pending_action = None
     normalized_message = normalize_text(message)
     any_dish = accepts_any_dish(normalized_message)
@@ -1554,6 +1726,11 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
                 sort_order = extracted.sort_order
             if "open_at" not in modifiers and extracted.open_at is not None:
                 open_at = extracted.open_at
+            result_limit = extracted.result_limit
+            if extracted.wants_dish_ideas and not extracted.food_name and not (
+                    extracted.emotion and extracted.intent == "emotion_based_food_suggestion"):
+                idea_request = (list(extracted.suggested_foods), extracted.dish_count or 5)
+                extracted = extracted.model_copy(update={"suggested_foods": [], "reply": None})
             if extracted.emotion and extracted.reply:
                 candidate = extracted.reply.strip()
                 if 0 < len(candidate) <= 500 and "?" not in candidate:
@@ -1578,17 +1755,9 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         # Fallback nhận diện dị ứng (khi Gemini offline)
         intent = previous.copy()
         merged_all = list(intent.get("allergies") or [])
-        for pat in (
-            r"(?:bị\s+)?dị\s*ứng\s+(?:với\s+)?([^,.!?;]+)",
-            r"(?<!\w)(?:không|ko|k)\s+ăn\s+(?:được\s+)?([^,.!?;]+)",
-            r"kiêng\s+(?:ăn\s+)?([^,.!?;]+)",
-            r"tránh\s+(?:món\s+có\s+)?([^,.!?;]+)",
-        ):
-            for m in re.finditer(pat, message.lower()):
-                for part in re.split(r"\s*(?:,|/|\bvà\b|\bvới\b|\bhay\b|\bhoặc\b)\s*", m.group(1)):
-                    clean_p = re.sub(r"\b(nhé|nha|ạ|đâu|hết|nào|gì|món|thức ăn)\b", "", part).strip()
-                    if 1 <= len(clean_p) <= 30 and clean_p not in merged_all:
-                        merged_all.append(clean_p)
+        for a in _extract_allergies_fallback(message):
+            if a not in merged_all:
+                merged_all.append(a)
         intent["allergies"] = merged_all
         # Che các mệnh đề dị ứng để "không ăn được hải sản" không bị hiểu thành tên món
         food_message = message
@@ -1697,6 +1866,44 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     elif modifiers and normalize_text(intent.get("food_name") or "") in ("mon", "quan", "tim mon", "tim quan"):
         intent["food_name"] = previous.get("food_name")
 
+    # "chỉ 5 quán thôi": regex bổ sung khi Gemini bỏ trống / nhánh regex. So trên chữ CÓ DẤU để
+    # "quận 5" (bỏ dấu cũng thành "quan 5") không bị hiểu nhầm là số quán.
+    if result_limit is None:
+        m_limit = _RESULT_LIMIT.search(unicodedata.normalize("NFC", body.message).lower())
+        if m_limit:
+            n_limit = int(next(g for g in m_limit.groups() if g))
+            result_limit = n_limit if 1 <= n_limit <= 20 else None
+    if result_limit:
+        # câu chỉ để thu gọn danh sách: không phải câu lạc đề, cũng không chứa tên món
+        if intent.get("intent") == "other":
+            intent["intent"] = "refine_search"
+        if regex_only and (intent.get("food_name") or "") != (body.food_name or ""):
+            intent["food_name"] = body.food_name
+
+    # Nhánh regex (Gemini lỗi): "gợi ý 5 món khác", "nên ăn gì" -> lấy món phổ biến trong DB
+    if regex_only and idea_request is None and _IDEA_ASK.search(normalized_message):
+        count = re.search(r"\b([1-8])\s*mon\b", normalized_message)
+        idea_request = ([], int(count[1]) if count else 5)
+
+    # Món đang tìm (thường giữ lại từ lượt trước) trùng với thứ người dùng vừa khai dị ứng
+    # ("tìm cơm" -> "mình dị ứng với cơm") thì bỏ món đó, nếu không 2 điều kiện mâu thuẫn -> 0 quán.
+    _food = (intent.get("food_name") or "").strip()
+    if _food and any(dish_matches(str(a), _food) for a in (intent.get("allergies") or []) if str(a).strip()):
+        intent["food_name"] = None
+        food_options = [f for f in (food_options or []) if not any(
+            dish_matches(str(a), f) for a in intent.get("allergies") or [])]
+
+    idea_foods: list[str] = []
+    if idea_request is not None:
+        avoid = [str(a) for a in (intent.get("allergies") or [])]
+        if body.food_name:
+            avoid.append(body.food_name)  # "món khác" = khác món vừa tìm
+        idea_foods = _dish_ideas(idea_request[0], intent.get("campus"), idea_request[1], avoid)
+        if idea_foods:
+            intent["food_name"] = None
+            if intent.get("intent") == "other":
+                intent["intent"] = "recommendation"
+
     # --- Guardrail kiểm tra chất vi lượng / phụ gia không thể xác minh ---
     raw_allergies = intent.get("allergies") or []
     unverifiable = find_unverifiable_allergens(raw_allergies)
@@ -1748,7 +1955,14 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         suggested_foods = list(dict.fromkeys(dish.strip() for dish in food_options if dish.strip()))
         intent["food_name"] = None
         food_display = ""
-    search_dishes = food_display or " hoặc ".join(suggested_foods)
+    idea_reply = ""
+    if idea_foods:
+        suggested_foods = idea_foods
+        food_display = ""
+        listed = ", ".join(idea_foods[:-1]) + (" hoặc " if len(idea_foods) > 1 else "") + idea_foods[-1]
+        avoid_note = f" (đã tránh {', '.join(normalized_allergies)})" if normalized_allergies else ""
+        idea_reply = f"Bạn thử {len(idea_foods)} món này nhé{avoid_note}: {listed}."
+    search_dishes = "các món trên" if idea_foods else (food_display or " hoặc ".join(suggested_foods))
 
     if (detected_intent == "other" and not emotion_reply and not modifiers and not decision) or re.search(r"\b(?:thoi tiet|troi co mua|du bao mua)\b", normalized_message):
         reply = "Mình có thể giúp bạn tìm món hoặc quán ăn gần trường. Bạn muốn ăn gì?"
@@ -1782,7 +1996,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
     else:
         details = []
         if search_dishes:
-            details.append(f"món {search_dishes}")
+            details.append(search_dishes if idea_foods else f"món {search_dishes}")
         if intent.get("place_name"):
             details.append(f"quán {intent['place_name']}")
         if intent.get("campus") in CAMPUSES:
@@ -1824,6 +2038,10 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         ready = True
         if "group_bounds" in modifiers:
             reply += " Ngân sách tính theo mỗi người."
+    if idea_reply and detected_intent != "emotion_based_food_suggestion" and decision != "decline":
+        reply = idea_reply + " " + reply
+    if result_limit and ready:
+        reply += f" Mình chỉ hiện {result_limit} quán phù hợp nhất."
        
     return {
         "ready": ready,
@@ -1832,6 +2050,7 @@ def _chat_turn(body: ChatBody, *, regex_only: bool):
         "open_at": open_at,
         "pending_action": pending_action,
         "suggested_foods": suggested_foods,
+        "result_limit": result_limit,
         "campus": intent.get("campus"),
         "budget_min": intent.get("budget_min"),
         "budget": intent.get("budget"),
@@ -1868,79 +2087,105 @@ class ContributeIn(BaseModel):
     cuisine: str = Field(min_length=1, max_length=80)
     address: str = Field(min_length=2)
     hours: str = Field(default="", max_length=255)
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=500)
     menu_meta: Optional[MenuMetaIn] = None
+    force: bool = False  # người dùng xác nhận "không phải quán trùng" -> bỏ qua cảnh báo gần trùng
 
 
 @app.post("/places/contribute")
 def contribute_place(
     body: ContributeIn,
     request: Request,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(verified_user),
 ):
-    """Dong gop quan + rate limit + chong trung."""
+    """Đóng góp quán (không có menu)."""
+    return _create_place(body, [], request, background_tasks, user)
+
+
+def _client_ip(request: Request) -> str:
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return ip or (request.client.host if request.client else "unknown")
+
+
+def _create_place(body, dishes: list, request: Request, background_tasks: BackgroundTasks, user: dict) -> dict:
+    """Tạo quán (+ món): rate limit lưu DB -> định vị -> chống trùng -> INSERT, ghi người đóng góp."""
     if body.campus not in CAMPUSES:
         raise HTTPException(400, "campus phai la q5 hoac lang")
-    if (
-        body.price_min is not None
-        and body.price_max is not None
-        and body.price_max < body.price_min
-    ):
-        raise HTTPException(400, "price_max phai >= price_min")
+    if body.price_min is not None and body.price_max is not None and body.price_max < body.price_min:
+        raise HTTPException(400, "Giá đến phải lớn hơn hoặc bằng giá từ")
     name = body.name.strip()
-
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if not ip:
-        ip = request.client.host if request.client else "unknown"
-
-    ok, msg = check_contribute_allowed(user["id"], ip)
-    if not ok:
-        raise HTTPException(status_code=429, detail=msg)
+    ip = _client_ip(request)
+    dishes = [d for d in dishes if d.name.strip()][:150]  # bỏ dòng món để trống
 
     depth = queue_enter()
     try:
         if depth > 50:
-            raise HTTPException(503, "He thong dang tai cao. Thu lai sau.")
-        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
-        price_min, price_max = derive_prices(body.price_min, body.price_max, [])
-
+            raise HTTPException(503, "Hệ thống đang tải cao. Thử lại sau.")
         conn = get_conn()
         cur = conn.cursor(dictionary=True)
         try:
-            cur.execute(
-                "SELECT id FROM places WHERE campus = %s AND LOWER(name) = LOWER(%s) LIMIT 1",
-                (body.campus, name),
-            )
-            if cur.fetchone():
-                raise HTTPException(409, "Quan nay da co (trung ten + co so).")
+            msg = check_rate_db(cur, user["id"], ip)
+            if msg:
+                raise HTTPException(429, msg)
 
-            note = (body.note or "").strip()
-            address = body.address.strip()
-            if note:
-                address = f"{address} | {note}"
-            address = address[:255]
+            lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
+            price_min, price_max = derive_prices(body.price_min, body.price_max, dishes)
+
+            cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s AND is_active=1",
+                        (body.campus,))
+            dupes = find_duplicates(cur.fetchall(), name, lat, lng)
+            hard = [x for x in dupes if x["reason"] == "same_name"]
+            if hard or (dupes and not body.force):
+                raise HTTPException(409, {
+                    "code": "duplicate",
+                    "message": ("Quán này đã có trên HEANA." if hard
+                                else "Có quán rất giống quán bạn đang thêm. Bạn kiểm tra giúp nhé."),
+                    "can_force": not hard,
+                    "candidates": dupes,
+                })
 
             mm = body.menu_meta
             phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
             menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
+            hours = ((body.hours or "").strip() or ((mm.hours or "").strip() if mm else "") or None)
             cur.execute(
                 """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text, phone, menu_notes)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (name, body.campus, lat, lng, price_min, price_max,
-                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None,
-                 phone, menu_notes),
+                (name, campus, lat, lng, price_min, price_max, cuisine, address, note, hours_text,
+                 phone, menu_notes, contributed_by)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (name, body.campus, lat, lng, price_min, price_max, body.cuisine.strip(),
+                 body.address.strip()[:255], (body.note or "").strip()[:500] or None,
+                 hours[:80] if hours else None, phone, menu_notes, user["id"]),
             )
+            place_id = cur.lastrowid
+
+            missing_ingredient_ids = []
+            for d in dishes:
+                ingredients = _clean_ings(d.ingredients)
+                cur.execute(
+                    "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
+                    "VALUES (%s,%s,%s,%s,%s,%s)",
+                    (place_id, d.name.strip()[:180], d.price if d.price is not None else 0,
+                     json.dumps(ingredients, ensure_ascii=False),
+                     (d.note or d.category or "").strip()[:300] or None, None),
+                )
+                if not ingredients:
+                    missing_ingredient_ids.append(cur.lastrowid)
+            record_rate_db(cur, user["id"], ip)
             conn.commit()
-            new_id = cur.lastrowid
-            record_contribute(user["id"], ip)
+            if missing_ingredient_ids:
+                background_tasks.add_task(analyze_dishes_background, missing_ingredient_ids)
             return {
                 "ok": True,
-                "id": new_id,
+                "id": place_id,
                 "lat": lat,
                 "lng": lng,
                 "approx_location": approx,
                 "location_source": source,
+                "price_min": price_min,
+                "price_max": price_max,
+                "dishes_saved": len(dishes),
                 "rate_limit": queue_stats(),
             }
         finally:
@@ -1950,6 +2195,22 @@ def contribute_place(
         queue_leave()
 
 
+
+
+_scan_events: dict[str, list[float]] = {}
+SCAN_PER_HOUR = 20
+
+
+def _scan_allowed(user_id: str) -> tuple[bool, str]:
+    """Đọc menu tốn quota Gemini Vision: tối đa SCAN_PER_HOUR lần / giờ / tài khoản.
+    (Trước đây gọi check_contribute_allowed nhưng bỏ qua kết quả -> không giới hạn.)"""
+    now = time.time()
+    q = [t for t in _scan_events.get(user_id, []) if now - t < 3600]
+    if len(q) >= SCAN_PER_HOUR:
+        return False, f"Bạn đã đọc menu {SCAN_PER_HOUR} lần trong 1 giờ, thử lại sau nhé."
+    q.append(now)
+    _scan_events[user_id] = q
+    return True, ""
 
 
 @app.post("/menu/scan")
@@ -1963,7 +2224,9 @@ async def menu_scan(
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     if not ip and request.client:
         ip = request.client.host
-    check_contribute_allowed(user["id"], ip or "unknown")
+    ok, msg = _scan_allowed(user["id"])
+    if not ok:
+        raise HTTPException(429, msg)
 
     uploads = list(files) + ([file] if file else [])
     if not uploads:
@@ -2017,9 +2280,10 @@ class ContributeWithMenuIn(BaseModel):
     cuisine: str = Field(min_length=1, max_length=80)
     address: str = Field(min_length=2)
     hours: str = Field(default="", max_length=255)
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=500)
     dishes: list[DishIn] = []
     menu_meta: Optional[MenuMetaIn] = None
+    force: bool = False
 
 
 @app.post("/places/contribute-with-menu")
@@ -2029,99 +2293,100 @@ def contribute_with_menu(
     background_tasks: BackgroundTasks,
     user: dict = Depends(verified_user),
 ):
-    """Tao quan + luu danh sach mon (sau khi user xac nhan ket qua OCR)."""
-    if body.campus not in CAMPUSES:
-        raise HTTPException(400, "campus phai la q5 hoac lang")
-    if (
-        body.price_min is not None
-        and body.price_max is not None
-        and body.price_max < body.price_min
-    ):
-        raise HTTPException(400, "price_max phai >= price_min")
+    """Tạo quán + lưu danh sách món (sau khi người dùng xác nhận kết quả đọc menu)."""
+    return _create_place(body, body.dishes, request, background_tasks, user)
 
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if not ip and request.client:
-        ip = request.client.host
-    ok, msg = check_contribute_allowed(user["id"], ip or "unknown")
-    if not ok:
-        raise HTTPException(429, msg)
 
-    depth = queue_enter()
+# ---------------------------------------------------------------------------
+# Báo sai / xác nhận thông tin quán + độ tin cậy
+# ---------------------------------------------------------------------------
+
+class PlaceReportIn(BaseModel):
+    kind: Literal["confirm", "closed", "price", "hours", "location", "menu", "other"]
+    detail: Optional[str] = Field(default=None, max_length=500)
+
+
+@app.post("/places/{place_id}/reports")
+def report_place(place_id: int, body: PlaceReportIn, user: dict = Depends(verified_user)):
+    """Người dùng báo thông tin sai, hoặc xác nhận "thông tin vẫn đúng"."""
+    detail = (body.detail or "").strip() or None
+    if body.kind == "other" and not detail:
+        raise HTTPException(400, "Bạn mô tả ngắn chỗ sai giúp mình nhé")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
     try:
-        if depth > 50:
-            raise HTTPException(503, "He thong dang tai cao.")
-        lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
-        price_min, price_max = derive_prices(body.price_min, body.price_max, body.dishes)
-        name = body.name.strip()
-        conn = get_conn()
-        cur = conn.cursor(dictionary=True)
-        try:
-            cur.execute(
-                "SELECT id FROM places WHERE campus = %s AND LOWER(name) = LOWER(%s) LIMIT 1",
-                (body.campus, name),
-            )
-            if cur.fetchone():
-                raise HTTPException(409, "Quan da ton tai (trung ten + co so).")
-
-            note = (body.note or "").strip()
-            address = body.address.strip()
-            if note:
-                address = f"{address} | {note}"
-            address = address[:255]
-            mm = body.menu_meta
-            phone = (mm.phone.strip()[:60] or None) if mm and mm.phone else None
-            menu_notes = (mm.notes.strip() or None) if mm and mm.notes else None
-
-            cur.execute(
-                """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, hours_text, phone, menu_notes)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (name, body.campus, lat, lng, price_min, price_max,
-                 body.cuisine.strip(), address, (body.hours or "Chua ro")[:80] or None,
-                 phone, menu_notes),
-            )
-            place_id = cur.lastrowid
-
-            missing_ingredient_ids = []
-            for d in body.dishes[:150]:
-                ingredients = _clean_ings(d.ingredients)
-                cur.execute(
-                    "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
-                    "VALUES (%s,%s,%s,%s,%s,%s)",
-                    (
-                        place_id,
-                        d.name.strip()[:180],
-                        d.price if d.price is not None else 0,
-                        json.dumps(ingredients, ensure_ascii=False),
-                        (d.note or d.category or "").strip()[:300] or None,
-                        None,
-                    ),
-                )
-                if not ingredients:
-                    missing_ingredient_ids.append(cur.lastrowid)
-            
-            if mm and mm.hours:
-                cur.execute("UPDATE places SET hours_text = %s WHERE id = %s", (mm.hours.strip()[:80], place_id))
-            conn.commit()
-            record_contribute(user["id"], ip or "unknown")
-            if missing_ingredient_ids:
-                background_tasks.add_task(analyze_dishes_background, missing_ingredient_ids)
-            return {
-                "ok": True,
-                "id": place_id,
-                "lat": lat,
-                "lng": lng,
-                "approx_location": approx,
-                "location_source": source,
-                "price_min": price_min,
-                "price_max": price_max,
-                "dishes_saved": min(len(body.dishes), 150),
-            }
-        finally:
-            cur.close()
-            conn.close()
+        cur.execute("SELECT id FROM places WHERE id=%s", (place_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Không tìm thấy quán")
+        # mỗi người 1 lần / loại / quán / ngày (chống spam, tránh đếm trùng lượt xác nhận)
+        cur.execute(
+            "SELECT id FROM place_reports WHERE place_id=%s AND user_id=%s AND kind=%s "
+            "AND created_at > CURRENT_TIMESTAMP - INTERVAL 1 DAY LIMIT 1",
+            (place_id, user["id"], body.kind),
+        )
+        if cur.fetchone():
+            raise HTTPException(429, "Bạn đã gửi nội dung này hôm nay rồi, cảm ơn bạn!")
+        cur.execute(
+            "INSERT INTO place_reports (place_id, user_id, kind, detail, status) VALUES (%s,%s,%s,%s,%s)",
+            (place_id, user["id"], body.kind, detail, "closed" if body.kind == "confirm" else "open"),
+        )
+        conn.commit()
+        is_admin = user["email"].lower() in ADMIN_EMAILS
+        return {"ok": True, "trust": place_trust(cur, place_id, include_reports=is_admin)}
     finally:
-        queue_leave()
+        cur.close()
+        conn.close()
+
+
+@app.get("/places/{place_id}/trust")
+def get_place_trust(place_id: int, request: Request):
+    """Ai thêm quán, cập nhật khi nào, bao nhiêu người xác nhận, báo sai đang mở. Admin thấy chi tiết báo sai."""
+    is_admin = False
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            payload = jwt.decode(auth[7:], JWT_SECRET, algorithms=["HS256"])
+            is_admin = str(payload.get("email", "")).lower() in ADMIN_EMAILS
+        except Exception:
+            is_admin = False
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        return place_trust(cur, place_id, include_reports=is_admin)
+    finally:
+        cur.close()
+        conn.close()
+
+
+class ResolveReportIn(BaseModel):
+    action: Literal["dismiss", "fixed", "hide_place"] = "fixed"
+
+
+@app.post("/reports/{report_id}/resolve")
+def resolve_report(report_id: int, body: ResolveReportIn, user: dict = Depends(admin_user)):
+    """Admin xử lý báo sai: đã sửa / bỏ qua / ẩn quán (quán đóng cửa)."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT place_id FROM place_reports WHERE id=%s", (report_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy báo cáo")
+        status = "dismissed" if body.action == "dismiss" else "resolved"
+        cur.execute(
+            "UPDATE place_reports SET status=%s, resolved_by=%s, resolved_at=CURRENT_TIMESTAMP WHERE id=%s",
+            (status, user["id"], report_id),
+        )
+        if body.action == "hide_place":
+            cur.execute("UPDATE places SET is_active=0 WHERE id=%s", (row["place_id"],))
+        else:
+            # thông tin đã được kiểm tra lại -> tính là vừa cập nhật
+            cur.execute("UPDATE places SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (row["place_id"],))
+        conn.commit()
+        return {"ok": True, "trust": place_trust(cur, row["place_id"], include_reports=True)}
+    finally:
+        cur.close()
+        conn.close()
 
 
 @app.get("/places/saved")
@@ -2156,6 +2421,23 @@ def list_saved_places(user: dict = Depends(current_user)):
             }
             for r in rows
         ]
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/places/menus")
+def places_menus(campus: str = "q5"):
+    """Thực đơn của mọi quán trong 1 cơ sở, 1 request (trước đây frontend gọi /info cho TỪNG quán)."""
+    if campus not in CAMPUSES:
+        raise HTTPException(400, "campus phai la q5 hoac lang")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id FROM places WHERE campus=%s AND is_active=1", (campus,))
+        ids = [r["id"] for r in cur.fetchall()]
+        dishes, _ = fetch_menu(cur, ids)
+        return {str(pid): dishes.get(pid, []) for pid in ids}
     finally:
         cur.close()
         conn.close()

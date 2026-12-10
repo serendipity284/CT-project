@@ -150,3 +150,46 @@
             grid-column: 1 / -1;
         }
 }
+
+/* ---------- Đóng góp 3 bước ---------- */
+.cf-steps { display: flex; gap: 0.5rem; list-style: none; margin: 0.4rem 0 0.2rem; padding: 0; flex-wrap: wrap; }
+.cf-steps li { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.9rem 0.4rem 0.45rem; border-radius: 999px; background: var(--hx-beige); color: #8d8174; font-weight: 700; font-size: 0.9rem; }
+.cf-steps li span { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: #fff; color: inherit; font-size: 0.85rem; }
+.cf-steps li.is-on { background: var(--hx-brown); color: #fff; }
+.cf-steps li.is-on span { color: var(--hx-brown); }
+.cf-steps li.is-done { color: #166534; background: #dcfce7; }
+.cf-card { display: flex; flex-direction: column; gap: 0.9rem; padding: 1rem 1.1rem; background: #fff; border: 1px solid #eadfd3; border-radius: 1.1rem; }
+.cf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.7rem 1rem; }
+.cf-pills { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: -0.3rem; }
+.cf-pills .chip { padding: 0.25rem 0.7rem; font-size: 0.82rem; }
+.cf-nav { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding-top: 0.4rem; border-top: 1px dashed #eadfd3; }
+.cf-hours { border: 1px solid #eadfd3; border-radius: 0.9rem; padding: 0.6rem 0.9rem 0.8rem; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.cf-hours legend { font-weight: 700; font-size: 0.9rem; padding: 0 0.3rem; color: var(--hx-ink); }
+.hx-contrib label.cf-radio { flex-direction: row; align-items: center; gap: 0.35rem; font-weight: 600; cursor: pointer; }
+.cf-shift { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-weight: 600; }
+.cf-shift .field { width: auto; }
+.cf-more summary { cursor: pointer; font-weight: 600; color: var(--hx-brown); margin-bottom: 0.4rem; }
+.cf-preview { display: grid; gap: 0.6rem; padding: 0.9rem 1rem; border-radius: 1rem; background: var(--hx-beige); }
+.cf-preview > div { display: flex; flex-direction: column; gap: 0.2rem; }
+.cf-preview-name { font-size: 1.1rem; text-transform: uppercase; }
+.cf-preview dl { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.25rem 0.8rem; margin: 0; }
+.cf-preview dt { color: #8d8174; font-weight: 600; }
+.cf-preview dd { margin: 0; overflow-wrap: anywhere; }
+.cf-dupe { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem; border-radius: 1rem; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; }
+.cf-dupe-row { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; padding: 0.5rem 0.7rem; background: #fff; border-radius: 0.7rem; }
+.cf-done { display: flex; flex-direction: column; gap: 0.6rem; padding: 1.2rem; border-radius: 1.1rem; background: #f0fdf4; border: 1px solid #86efac; }
+.cf-done h3 { margin: 0; color: #14532d; }
+
+/* ---------- Độ tin cậy + báo sai (trang quán) ---------- */
+.pt { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.8rem 0.9rem; border-radius: 0.9rem; background: #fbf8f5; border: 1px solid #eee5db; }
+.pt-line { margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.88rem; color: #6b5d50; }
+.pt-ok { color: #166534; font-weight: 600; }
+.pt-warn { color: #9a3412; font-weight: 600; }
+.pt-form { display: flex; flex-direction: column; gap: 0.55rem; }
+.pt-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.3rem 0.8rem; }
+.pt-kinds .cf-radio { display: flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+.pt-admin { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.5rem; border-top: 1px dashed #e4d9cc; }
+.pt-report { display: flex; justify-content: space-between; gap: 0.8rem; align-items: center; padding: 0.5rem 0.7rem; background: #fff; border-radius: 0.7rem; }
+.hx-contrib.cf .cf-shift .field { width: 8.5rem; flex: none; }
+.hx-contrib.cf .cf-shift { flex-wrap: nowrap; }
+.cf-dupe .alley-btn { align-self: flex-start; }

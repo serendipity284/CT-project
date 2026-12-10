@@ -69,4 +69,10 @@ class ExtractedIntent(BaseModel):
 
     allergies: list[str] = Field(default_factory=list)
 
+    # Người dùng nhờ gợi ý MÓN ("gợi ý 5 món khác", "nên ăn gì") -> suggested_foods là các món đề xuất
+    wants_dish_ideas: bool = False
+    # "chỉ 5 quán thôi", "gợi ý còn lại 3 quán" -> số quán tối đa hiện ra (null = không nhắc)
+    result_limit: Optional[int] = Field(default=None, ge=1, le=20)
+    dish_count: Optional[int] = Field(default=None, ge=1, le=8)
+
     allergy_warning: Optional[str] = None

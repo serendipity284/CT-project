@@ -91,7 +91,7 @@ _BOUNDARY = re.compile(
 _VENUE = re.compile(r"\b(?:(ở|tại|o|tai)\s+)?(quán|quan|tiệm|tiem|nhà hàng|nha hang)\s+", re.I)
 _FOOD = re.compile(
     r"\b(?:muốn ăn|muon an|cho (?:tôi|toi|mình|minh|em|tui)(?: (?:ăn|an|món|mon|xin))?|ăn|an|thèm|them|đổi sang|doi sang|gợi ý món|goi y mon|"
-    r"tìm|tim|bán|ban)\s+(?:(?:quán|quan|món|mon)\s+)?(?:(?:bán|ban)\s+)?", re.I
+    r"tìm|tim|bán|ban)\s+(?!(?:kính|kinh)\b)(?:(?:quán|quan|món|mon)\s+)?(?:(?:bán|ban)\s+)?", re.I
 )
 
 
@@ -116,6 +116,18 @@ def accepts_any_dish(normalized_message: str) -> bool:
 _MAN_FOOD_TERMS = {"man", "an man", "mon man", "do man", "thuc an man", "mon an man"}
 _CHAY_FOOD_TERMS = {"chay", "an chay", "mon chay", "do chay", "thuc an chay", "mon an chay"}
 _GENERIC_FOOD_TERMS = {"mon an", "do an", "thuc an"}
+
+_GENERIC_TURN = re.compile(
+    r"\b(?:hôm nay|mình|tôi|buồn|vui|stress|mệt|deadline|ngân sách|bán kính|"
+    r"tăng|giảm|quận|làng|xin chào|cảm ơn|không|muốn|đang|tìm|tim|tại|tai|chỉ|khong|thu duc|linh trung|nguyễn văn cừ|q\d+)\b",
+    re.I,
+)
+
+
+_CAMPUS_FILTER = re.compile(
+    r"\b(?:quận|quan)\s*\d+\b|\bq\.?\s*\d+\b|\b(?:làng|lang)\s+(?:đại học|dai hoc|đh|dh)\b", re.I
+)
+
 
 def fallback_extract_food(text: str) -> FoodExtractionResult:
     text = unicodedata.normalize("NFC", text.strip())
@@ -164,11 +176,10 @@ def fallback_extract_food(text: str) -> FoodExtractionResult:
             food_name = m[1].strip()
     if not cue:
         # Accept short standalone names, but exclude conversational and filter updates.
-        generic = re.search(
-            r"\b(?:hôm nay|mình|tôi|buồn|vui|stress|mệt|deadline|ngân sách|bán kính|"
-            r"tăng|giảm|quận|làng|xin chào|cảm ơn|không|muốn|đang|tìm|tim|tại|tai|chỉ|khong|thu duc|linh trung|nguyễn văn cừ|q\d+)\b", text, re.I
-        )
-        if not generic and text[:1].isalpha() and not text.rstrip().endswith("?"):
+        # Cụm chỉ cơ sở ("quận 5", "q5", "làng đại học") là điều kiện lọc, không làm câu thành câu chung chung:
+        # "phở bò gần trường quận 5" -> vẫn lấy "phở bò"
+        checked = _CAMPUS_FILTER.sub(" ", text)
+        if not _GENERIC_TURN.search(checked) and text[:1].isalpha() and not text.rstrip().endswith("?"):
             food_name = _name(text)
     if food_name:
         food_name = re.sub(r"^(?:(?:tới|đến|ra|toi|den)\s+)?(?:quán|quan|tiệm|tiem)\s+(?!(?:gì|gi|nào|nao|ăn|an)\b)",
