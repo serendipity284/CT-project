@@ -297,11 +297,21 @@ export default function App() {
   const [apiError, setApiError] = useState("");
   const [user, setUser] = useState<User | null>(() => restoreSession(useApi));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-
- useEffect(() => { if (!user || !useApi) { setAvatarUrl(null); return; }
+  const [isAdmin, setIsAdmin] = useState(false);
+    useEffect(() => {
+        if (!user || !useApi) {
+            setAvatarUrl(null);
+            setIsAdmin(false);
+            return;
+        }
         let cancelled = false;
         fetchMe()
-            .then((me) => { if (!cancelled) setAvatarUrl(avatarSrc(me.avatar_url)); })
+            .then((me) => {
+                if (!cancelled) {
+                    setAvatarUrl(avatarSrc(me.avatar_url));
+                    setIsAdmin(Boolean(me.is_admin)); // (hoặc me.role === "admin" tùy trường API)
+                }
+            })
             .catch(() => { });
         return () => { cancelled = true; };
     }, [user?.id, useApi]);
@@ -1673,6 +1683,7 @@ const detailedPlaces = await Promise.all(
             rating={ratings[active.id]}
             reviews={activeReviews}
             info={<PlaceInfoText place={active} info={safeActiveInfo} />}
+            isAdmin={isAdmin}
             route={{ coords: routeCoords, meta: routeMeta, loading: routeLoading, error: routeError }}
             onBack={() => setScreen(placeReturn === "classic" ? "classic" : "chat")}
             onSwitch={setPlaceMode}

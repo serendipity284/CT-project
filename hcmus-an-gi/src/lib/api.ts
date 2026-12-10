@@ -431,7 +431,7 @@ export async function searchHeanaPlaces(params: {
   });
 }
 
-export type MeUser = { id: string; email: string; name: string; avatar_url: string | null };
+export type MeUser = { id: string; email: string; name: string; avatar_url: string | null; is_admin: boolean };
 
 export const fetchMe = () => req<MeUser>("/users/me");
 
@@ -488,3 +488,27 @@ export const toggleInCollectionApi = (collectionId: number, placeId: number) =>
 
 export const deleteCollectionApi = (collectionId: number) =>
     req<{ ok: boolean }>(`/collections/${collectionId}`, { method: "DELETE" });
+
+
+
+//admin truyen comment vao web
+
+export type ReviewSource = "google_maps" | "facebook" | "tiktok" | "foody" | "other";
+export type CuratedReview = {
+    id: number; source: ReviewSource; author_name: string; rating: number | null;
+    body: string; source_url: string | null; reviewed_at: string | null;
+};
+export const SOURCE_LABEL: Record<ReviewSource, string> = {
+    google_maps: "Google Maps", facebook: "Facebook", tiktok: "TikTok", foody: "Foody", other: "Khác",
+};
+
+export const fetchCuratedReviews = (placeId: number) =>
+    req<CuratedReview[]>(`/places/${placeId}/curated-reviews`);
+
+export const addCuratedReview = (b: {
+    place_id: number; source: ReviewSource; author_name?: string;
+    rating?: number | null; body: string; source_url?: string;
+}) => req<{ ok: boolean; id: number }>("/curated-reviews", { method: "POST", body: JSON.stringify(b) });
+
+export const deleteCuratedReview = (id: number) =>
+    req<{ ok: boolean }>(`/curated-reviews/${id}`, { method: "DELETE" });
