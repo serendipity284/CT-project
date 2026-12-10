@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList } from "lucide-react";
+import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList, ShieldCheck } from "lucide-react";
 import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
 import { distanceLabel } from "../lib/walking";
@@ -8,7 +8,7 @@ import { CriteriaBar, OpenBadge, SortBar, StarterPanel, TypingBubble, type Crite
 import { openStatus } from "../lib/open-status";
 import type { ViewedPlace } from "../lib/view-history";
 
-export type NavTarget = "chat" | "list" | "contribute" | "me";
+export type NavTarget = "chat" | "list" | "contribute" | "me" | "admin";
 
 type ResultPlace = Place & {
   meters: number;
@@ -44,6 +44,9 @@ type Props = {
     sidePlaceId?: number | null;
     /** đang chờ backend/Gemini trả lời */
     busy?: boolean;
+    /** admin: hiện mục "Duyệt" kèm số việc đang chờ */
+    isAdmin?: boolean;
+    adminCount?: number;
     /** số quán tối đa hiện trong danh sách */
     listLimit?: number;
     /** App: người dùng chưa gửi câu chat nào -> hiện câu mẫu / xem lại gần đây */
@@ -104,7 +107,7 @@ function Star() {
 
 export function ChatHome({
     userName, userAvatar, onProfile, distanceStatus, results, ratings, onOpenPlace, turns, draft, onDraft, onSend, onLogin, onLogout, onNavigate, onSurvey, onChoice, onSuggest, onReroll, onNewChat, sidePlaceId = null,
-    busy = false, listLimit = 15, showStarter: starterAllowed = true, criteria = [], onRemoveCriterion, listSort = "best", onListSort, recent = [], nudge = null,
+    busy = false, isAdmin = false, adminCount = 0, listLimit = 15, showStarter: starterAllowed = true, criteria = [], onRemoveCriterion, listSort = "best", onListSort, recent = [], nudge = null,
     sideMapOpen = false, canShowMap = false, onShowMap, onHoverPlace,
 }: Props) {
     // cập nhật nhãn "Đang mở / Sắp đóng" mỗi phút
@@ -186,6 +189,9 @@ export function ChatHome({
                     <li><button type="button" onClick={() => go("chat")}><MessageCircle size={18} /> Trò chuyện</button></li>
                     <li><button type="button" onClick={() => go("list")}><Search size={18} /> Quán &amp; bản đồ</button></li>
                           <li><button type="button" onClick={() => go("contribute")}><PlusCircle size={18} /> Đóng góp</button></li>
+                          {isAdmin && (
+                              <li><button type="button" onClick={() => go("admin")}><ShieldCheck size={18} /> Duyệt{adminCount > 0 && <span className="adm-badge">{adminCount}</span>}</button></li>
+                          )}
                           {!userName && (
                               <>
                                   <li><button type="button" onClick={() => go("me")}><UserIcon size={18} /> Của tôi</button></li>

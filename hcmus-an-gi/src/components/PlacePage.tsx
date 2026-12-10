@@ -9,6 +9,7 @@ import type { Review } from "../lib/storage";
 import { apiEnabled, fetchGoogleReviews } from "../lib/api";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
+import { AddMenuPanel } from "./AddMenuPanel";
 import AlleyContribute from "./AlleyContribute";
 import type { Directions } from "../lib/alleyApi";
 import { getApiUser } from "../lib/api";
@@ -58,6 +59,9 @@ type Props = {
   onToggleSave: () => void;
   /** "panel": khung chi tiết bên phải khung chat (desktop), không có header riêng */
   variant?: "page" | "panel";
+  /** số món đang có trong menu + gọi lại khi người dùng bổ sung menu xong */
+  dishCount?: number;
+  onMenuAdded?: () => Promise<void> | void;
     onNeedLogin: () => void;
 isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
 };
@@ -155,7 +159,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page"
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -218,6 +222,10 @@ export function PlacePage({
               </span>
                       </p>
             {info}
+            {apiEnabled() && (
+              <AddMenuPanel key={place.id} placeId={place.id} placeName={place.name} dishCount={dishCount}
+                loggedIn={canSave} onNeedLogin={onNeedLogin} onAdded={() => onMenuAdded?.()} />
+            )}
             {apiEnabled() && (
               <PlaceTrust placeId={place.id} loggedIn={canSave} isAdmin={isAdmin} onNeedLogin={onNeedLogin} />
             )}

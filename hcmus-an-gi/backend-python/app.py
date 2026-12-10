@@ -676,7 +676,8 @@ def fetch_menu(cur, place_ids):
 
 from services.dish_match import any_dish_matches, dish_matches
 from services.contribution import (
-    REPORT_KINDS, check_rate_db, ensure_contribution_schema, find_duplicates, place_trust, record_rate_db,
+    REPORT_KINDS, check_rate_db, describe_edits, ensure_contribution_schema, find_duplicates, log_update,
+    place_trust, record_rate_db,
 )
 from services.walking import CAMPUS_GATES, campus_distances, origin_distances, gate_by_id
 
@@ -2132,8 +2133,8 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
             lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
             price_min, price_max = derive_prices(body.price_min, body.price_max, dishes)
 
-            cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s AND is_active=1",
-                        (body.campus,))
+            cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s "
+                        "AND (is_active=1 OR review_status='pending')", (body.campus,))
             dupes = find_duplicates(cur.fetchall(), name, lat, lng)
             hard = [x for x in dupes if x["reason"] == "same_name"]
             if hard or (dupes and not body.force):
@@ -2152,8 +2153,8 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
             cur.execute(
                 """INSERT INTO places
                 (name, campus, lat, lng, price_min, price_max, cuisine, address, note, hours_text,
-                 phone, menu_notes, contributed_by)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 phone, menu_notes, contributed_by, is_active, review_status)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,'pending')""",
                 (name, body.campus, lat, lng, price_min, price_max, body.cuisine.strip(),
                  body.address.strip()[:255], (body.note or "").strip()[:500] or None,
                  hours[:80] if hours else None, phone, menu_notes, user["id"]),
@@ -2186,6 +2187,7 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
                 "price_min": price_min,
                 "price_max": price_max,
                 "dishes_saved": len(dishes),
+                "review_status": "pending",  # ẩn tới khi admin duyệt
                 "rate_limit": queue_stats(),
             }
         finally:
@@ -2298,6 +2300,459 @@ def contribute_with_menu(
 
 
 # ---------------------------------------------------------------------------
+# Kiểm tra trùng sớm (bước 2 của form) + bổ sung menu cho quán đã có
+# ---------------------------------------------------------------------------
+
+class DuplicateCheckIn(BaseModel):
+    campus: str
+    name: str = Field(min_length=2, max_length=180)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+@app.post("/places/check-duplicate")
+def check_duplicate(body: DuplicateCheckIn):
+    """Form đóng góp gọi ngay khi có tên + ghim, trước khi người dùng điền xong (chỉ đọc)."""
+    if body.campus not in CAMPUSES:
+        raise HTTPException(400, "campus phai la q5 hoac lang")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s "
+                    "AND (is_active=1 OR review_status='pending')", (body.campus,))
+        dupes = find_duplicates(cur.fetchall(), body.name.strip(), body.lat, body.lng)
+        if dupes:
+            ids = [d["id"] for d in dupes]
+            cur.execute(
+                f"SELECT place_id, COUNT(*) AS n FROM dishes WHERE place_id IN ({','.join(['%s'] * len(ids))}) "
+                "GROUP BY place_id",
+                ids,
+            )
+            counts = {r["place_id"]: int(r["n"]) for r in cur.fetchall()}
+            for d in dupes:
+                d["dish_count"] = counts.get(d["id"], 0)
+        return {
+            "candidates": dupes,
+            "can_force": not any(d["reason"] == "same_name" for d in dupes),
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+class AddMenuIn(BaseModel):
+    dishes: list[DishIn] = Field(min_length=1, max_length=150)
+    menu_meta: Optional[MenuMetaIn] = None
+
+
+def _dish_key(name: str) -> str:
+    from services.contribution import norm_name
+    return norm_name(name)
+
+
+@app.post("/places/{place_id}/menu")
+def add_menu(
+    place_id: int,
+    body: AddMenuIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(verified_user),
+):
+    """Bổ sung thực đơn cho quán đã có. Món trùng tên (bỏ dấu) -> cập nhật giá / thành phần, món mới -> thêm."""
+    dishes = [d for d in body.dishes if d.name.strip()]
+    if not dishes:
+        raise HTTPException(400, "Chưa có món nào")
+    ip = _client_ip(request)
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        msg = check_rate_db(cur, user["id"], ip)
+        if msg:
+            raise HTTPException(429, msg)
+        cur.execute("SELECT id, phone, menu_notes, review_status FROM places WHERE id=%s "
+                    "AND (is_active=1 OR review_status='pending')", (place_id,))
+        place = cur.fetchone()
+        if not place:
+            raise HTTPException(404, "Không tìm thấy quán")
+        cur.execute("SELECT id, name, price FROM dishes WHERE place_id=%s", (place_id,))
+        existing = {_dish_key(r["name"]): r for r in cur.fetchall()}
+
+        added = updated = 0
+        new_ids: list[int] = []
+        added_ids: list[int] = []
+        updated_items: list[dict] = []  # giá trị cũ để admin hoàn tác
+        for d in dishes:
+            key = _dish_key(d.name)
+            ings = _clean_ings(d.ingredients)
+            old = existing.get(key)
+            if old:
+                sets, vals = [], []
+                if d.price is not None and d.price > 0 and d.price != old["price"]:
+                    sets.append("price=%s"); vals.append(d.price)
+                if ings:
+                    sets.append("ingredients=%s"); vals.append(json.dumps(ings, ensure_ascii=False))
+                if sets:
+                    if old["id"] not in added_ids:
+                        cur.execute("SELECT price, ingredients FROM dishes WHERE id=%s", (old["id"],))
+                        prev = cur.fetchone() or {}
+                        updated_items.append({
+                            "id": old["id"], "name": old["name"], "old_price": prev.get("price"),
+                            "new_price": d.price if d.price else prev.get("price"),
+                            "old_ingredients": _parse_ings(prev.get("ingredients")),
+                        })
+                    cur.execute(f"UPDATE dishes SET {', '.join(sets)} WHERE id=%s", (*vals, old["id"]))
+                    updated += 1
+                continue
+            cur.execute(
+                "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (place_id, d.name.strip()[:180], d.price if d.price is not None else 0,
+                 json.dumps(ings, ensure_ascii=False), (d.note or d.category or "").strip()[:300] or None, None),
+            )
+            existing[key] = {"id": cur.lastrowid, "name": d.name, "price": d.price}
+            added_ids.append(cur.lastrowid)
+            added += 1
+            if not ings:
+                new_ids.append(cur.lastrowid)
+
+        # khoảng giá của quán tính lại theo toàn bộ thực đơn
+        cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0", (place_id,))
+        pr = cur.fetchone() or {}
+        mm = body.menu_meta
+        sets = ["updated_at=CURRENT_TIMESTAMP"]
+        vals: list = []
+        if pr.get("lo"):
+            sets += ["price_min=%s", "price_max=%s"]; vals += [pr["lo"], pr["hi"]]
+        if mm and mm.phone and not place.get("phone"):
+            sets.append("phone=%s"); vals.append(mm.phone.strip()[:60])
+        if mm and mm.notes and not place.get("menu_notes"):
+            sets.append("menu_notes=%s"); vals.append(mm.notes.strip())
+        cur.execute(f"UPDATE places SET {', '.join(sets)} WHERE id=%s", (*vals, place_id))
+        # quán đang chờ duyệt: admin duyệt cả quán lẫn menu một lượt, không cần log riêng
+        if (added_ids or updated_items) and place.get("review_status") != "pending":
+            cur.execute(
+                "INSERT INTO menu_changes (place_id, user_id, added_ids, updated_items) VALUES (%s,%s,%s,%s)",
+                (place_id, user["id"], json.dumps(added_ids), json.dumps(updated_items, ensure_ascii=False, default=str)),
+            )
+        record_rate_db(cur, user["id"], ip)
+        conn.commit()
+        if new_ids:
+            background_tasks.add_task(analyze_dishes_background, new_ids)
+        return {"ok": True, "added": added, "updated": updated, "unchanged": len(dishes) - added - updated}
+    finally:
+        cur.close()
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Admin duyệt: quán mới, báo sai, review bị gắn cờ, bổ sung menu
+# ---------------------------------------------------------------------------
+
+def _vnd_k(v) -> str:
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return "?"
+    return f"{n / 1000:g}k" if n >= 1000 else ("?" if n <= 0 else f"{n}đ")
+
+
+def _recompute_price_range(cur, place_id: int) -> None:
+    cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0", (place_id,))
+    r = cur.fetchone() or {}
+    lo, hi = (r.get("lo"), r.get("hi")) if isinstance(r, dict) else r
+    if lo:
+        cur.execute("UPDATE places SET price_min=%s, price_max=%s WHERE id=%s", (lo, hi, place_id))
+
+
+def _load_json(v, default):
+    if v is None:
+        return default
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8")
+    try:
+        return json.loads(v) if isinstance(v, str) else v
+    except ValueError:
+        return default
+
+
+@app.get("/admin/queue")
+def admin_queue(user: dict = Depends(admin_user)):
+    """Mọi thứ đang chờ admin xử lý, gom 1 request cho trang Duyệt."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        # 1) quán mới chờ duyệt (+ thực đơn + quán nghi trùng để admin so)
+        cur.execute(
+            "SELECT p.id, p.name, p.campus, p.lat, p.lng, p.price_min, p.price_max, p.cuisine, p.address, p.note, "
+            "p.hours_text AS hours, p.phone, p.menu_notes, p.created_at, u.name AS contributor, u.email AS contributor_email "
+            "FROM places p LEFT JOIN users u ON u.id = p.contributed_by "
+            "WHERE p.review_status='pending' ORDER BY p.created_at ASC LIMIT 100"
+        )
+        pending = cur.fetchall()
+        menus, _ = fetch_menu(cur, [p["id"] for p in pending]) if pending else ({}, None)
+        by_campus: dict[str, list] = {}
+        for p in pending:
+            if p["campus"] not in by_campus:
+                cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s AND is_active=1", (p["campus"],))
+                by_campus[p["campus"]] = cur.fetchall()
+            p["dishes"] = menus.get(p["id"], [])
+            p["duplicates"] = find_duplicates(by_campus[p["campus"]], p["name"], p["lat"], p["lng"])
+            p["created_at"] = _iso_or_none(p["created_at"])
+
+        # 2) báo sai đang mở
+        cur.execute(
+            "SELECT r.id, r.kind, r.detail, r.created_at, u.name AS author, p.id AS place_id, p.name AS place_name, "
+            "p.address AS place_address, p.hours_text AS place_hours, p.price_min, p.price_max, p.is_active "
+            "FROM place_reports r JOIN places p ON p.id = r.place_id LEFT JOIN users u ON u.id = r.user_id "
+            "WHERE r.status='open' AND r.kind<>'confirm' ORDER BY r.created_at ASC LIMIT 200"
+        )
+        reports = cur.fetchall()
+        for r in reports:
+            r["label"] = REPORT_KINDS.get(r["kind"], r["kind"])
+            r["created_at"] = _iso_or_none(r["created_at"])
+
+        # 3) review bị bộ lọc gắn cờ spam / toxic
+        cur.execute(
+            "SELECT r.id, r.rating, r.body, r.moderation_status, r.created_at, u.name AS author, "
+            "p.id AS place_id, p.name AS place_name FROM reviews r "
+            "JOIN places p ON p.id = r.place_id LEFT JOIN users u ON u.id = r.user_id "
+            "WHERE r.moderation_status IN ('spam','toxic') ORDER BY r.created_at DESC LIMIT 200"
+        )
+        flagged = cur.fetchall()
+        for r in flagged:
+            r["created_at"] = _iso_or_none(r["created_at"])
+
+        # 4) bổ sung menu chưa xem
+        cur.execute(
+            "SELECT m.id, m.place_id, p.name AS place_name, m.added_ids, m.updated_items, m.created_at, u.name AS author "
+            "FROM menu_changes m JOIN places p ON p.id = m.place_id LEFT JOIN users u ON u.id = m.user_id "
+            "WHERE m.status='open' ORDER BY m.created_at ASC LIMIT 100"
+        )
+        changes = cur.fetchall()
+        all_added = [i for c in changes for i in _load_json(c["added_ids"], [])]
+        added_rows: dict[int, dict] = {}
+        if all_added:
+            cur.execute(
+                f"SELECT id, name, price FROM dishes WHERE id IN ({','.join(['%s'] * len(all_added))})", all_added
+            )
+            added_rows = {r["id"]: r for r in cur.fetchall()}
+        for c in changes:
+            c["added"] = [added_rows[i] for i in _load_json(c.pop("added_ids"), []) if i in added_rows]
+            c["updated"] = _load_json(c.pop("updated_items"), [])
+            c["created_at"] = _iso_or_none(c["created_at"])
+
+        return {
+            "counts": {"places": len(pending), "reports": len(reports), "reviews": len(flagged), "menus": len(changes)},
+            "places": pending,
+            "reports": reports,
+            "reviews": flagged,
+            "menus": changes,
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+def _iso_or_none(v):
+    return v.isoformat() if hasattr(v, "isoformat") else (str(v) if v else None)
+
+
+class ApprovePlaceIn(BaseModel):
+    """Admin có thể sửa nhanh thông tin trước khi duyệt (bỏ trống = giữ nguyên)."""
+    name: Optional[str] = Field(default=None, min_length=2, max_length=180)
+    cuisine: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    address: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    hours: Optional[str] = Field(default=None, max_length=80)
+    price_min: Optional[int] = Field(default=None, ge=0)
+    price_max: Optional[int] = Field(default=None, ge=0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+def _edit_values(body) -> dict:
+    """Các trường admin muốn sửa (bỏ trống = giữ nguyên) -> {cột: giá trị}."""
+    out = {}
+    for col, v in (("name", body.name), ("cuisine", body.cuisine), ("address", body.address),
+                   ("hours_text", body.hours), ("price_min", body.price_min),
+                   ("price_max", body.price_max), ("note", body.note)):
+        if v is not None:
+            out[col] = v.strip() if isinstance(v, str) else v
+    return out
+
+
+@app.post("/admin/places/{place_id}/approve")
+def admin_approve_place(place_id: int, body: ApprovePlaceIn, user: dict = Depends(admin_user)):
+    if body.price_min is not None and body.price_max is not None and body.price_max < body.price_min:
+        raise HTTPException(400, "Giá đến phải lớn hơn hoặc bằng giá từ")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT p.id, p.review_status, p.name, p.cuisine, p.address, p.hours_text, p.price_min, p.price_max, "
+            "p.note, u.name AS contributor FROM places p LEFT JOIN users u ON u.id = p.contributed_by WHERE p.id=%s",
+            (place_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy quán")
+        edits = _edit_values(body)
+        sets = ["is_active=1", "review_status='approved'", "reviewed_by=%s", "reviewed_at=CURRENT_TIMESTAMP",
+                "updated_at=CURRENT_TIMESTAMP", "review_note=NULL", *(f"{c}=%s" for c in edits)]
+        cur.execute(f"UPDATE places SET {', '.join(sets)} WHERE id=%s", (user["id"], *edits.values(), place_id))
+        changes = describe_edits(row, edits)
+        if row["review_status"] == "pending":
+            log_update(cur, place_id, "approved",
+                       "Quán được admin duyệt" + (f" (đã chỉnh: {'; '.join(changes)})" if changes else ""),
+                       f"Đóng góp của {row['contributor']}" if row.get("contributor") else "Đóng góp của người dùng",
+                       user["id"])
+        elif changes:
+            log_update(cur, place_id, "edit", "; ".join(changes), "Admin cập nhật", user["id"])
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+class RejectIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=300)
+
+
+@app.post("/admin/places/{place_id}/reject")
+def admin_reject_place(place_id: int, body: RejectIn, user: dict = Depends(admin_user)):
+    """Từ chối: quán vẫn ẩn, lưu lý do để người đóng góp xem trong 'Quán bạn đã gửi'."""
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "UPDATE places SET is_active=0, review_status='rejected', review_note=%s, reviewed_by=%s, "
+            "reviewed_at=CURRENT_TIMESTAMP WHERE id=%s",
+            (body.reason.strip(), user["id"], place_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Không tìm thấy quán")
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/admin/reviews/{review_id}/restore")
+def admin_restore_review(review_id: int, user: dict = Depends(admin_user)):
+    """Bộ lọc gắn cờ nhầm -> khôi phục thành review sạch (được tính điểm)."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT place_id FROM reviews WHERE id=%s", (review_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy review")
+        cur.execute("UPDATE reviews SET moderation_status='clean' WHERE id=%s", (review_id,))
+        _refresh_place_rating(cur, row["place_id"])
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.delete("/admin/reviews/{review_id}")
+def admin_delete_review(review_id: int, user: dict = Depends(admin_user)):
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT place_id FROM reviews WHERE id=%s", (review_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy review")
+        cur.execute("DELETE FROM reviews WHERE id=%s", (review_id,))
+        _refresh_place_rating(cur, row["place_id"])
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/admin/menu-changes/{change_id}/{action}")
+def admin_menu_change(change_id: int, action: Literal["accept", "revert"], user: dict = Depends(admin_user)):
+    """accept: giữ thay đổi. revert: xoá món vừa thêm, trả lại giá / thành phần cũ."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id, place_id, added_ids, updated_items, status FROM menu_changes WHERE id=%s", (change_id,))
+        ch = cur.fetchone()
+        if not ch:
+            raise HTTPException(404, "Không tìm thấy thay đổi")
+        if ch["status"] != "open":
+            raise HTTPException(409, "Thay đổi này đã được xử lý")
+        if action == "revert":
+            added = [int(i) for i in _load_json(ch["added_ids"], [])]
+            if added:
+                cur.execute(
+                    f"DELETE FROM dishes WHERE place_id=%s AND id IN ({','.join(['%s'] * len(added))})",
+                    (ch["place_id"], *added),
+                )
+            for it in _load_json(ch["updated_items"], []):
+                cur.execute(
+                    "UPDATE dishes SET price=%s, ingredients=%s WHERE id=%s AND place_id=%s",
+                    (it.get("old_price") or 0, json.dumps(it.get("old_ingredients") or [], ensure_ascii=False),
+                     it["id"], ch["place_id"]),
+                )
+            _recompute_price_range(cur, ch["place_id"])
+        if action == "accept":
+            added = [int(i) for i in _load_json(ch["added_ids"], [])]
+            names = []
+            if added:
+                cur.execute(f"SELECT name FROM dishes WHERE id IN ({','.join(['%s'] * len(added))})", added)
+                names = [r["name"] for r in cur.fetchall()]
+            parts = []
+            if names:
+                parts.append(f"Thêm {len(names)} món: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else ""))
+            upd = _load_json(ch["updated_items"], [])
+            if upd:
+                parts.append("Đổi giá: " + ", ".join(
+                    f"{u.get('name')} {_vnd_k(u.get('old_price'))} → {_vnd_k(u.get('new_price'))}" for u in upd[:3]
+                ) + ("…" if len(upd) > 3 else ""))
+            if parts:
+                cur.execute("SELECT name FROM users WHERE id=(SELECT user_id FROM menu_changes WHERE id=%s)", (change_id,))
+                author = (cur.fetchone() or {}).get("name")
+                log_update(cur, ch["place_id"], "menu", "; ".join(parts),
+                           f"Bổ sung menu của {author}" if author else "Bổ sung menu", user["id"])
+                cur.execute("UPDATE places SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (ch["place_id"],))
+        cur.execute(
+            "UPDATE menu_changes SET status=%s, reviewed_by=%s, reviewed_at=CURRENT_TIMESTAMP WHERE id=%s",
+            ("accepted" if action == "accept" else "reverted", user["id"], change_id),
+        )
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/places/mine")
+def my_contributions(user: dict = Depends(current_user)):
+    """Quán người dùng đã gửi + trạng thái duyệt (chờ duyệt / đã duyệt / bị từ chối kèm lý do)."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT id, name, campus, review_status, review_note, created_at, reviewed_at FROM places "
+            "WHERE contributed_by=%s ORDER BY created_at DESC LIMIT 50",
+            (user["id"],),
+        )
+        rows = cur.fetchall()
+        for r in rows:
+            r["created_at"] = _iso_or_none(r["created_at"])
+            r["reviewed_at"] = _iso_or_none(r["reviewed_at"])
+        return rows
+    finally:
+        cur.close()
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
 # Báo sai / xác nhận thông tin quán + độ tin cậy
 # ---------------------------------------------------------------------------
 
@@ -2346,7 +2801,7 @@ def get_place_trust(place_id: int, request: Request):
     if auth.lower().startswith("bearer "):
         try:
             payload = jwt.decode(auth[7:], JWT_SECRET, algorithms=["HS256"])
-            is_admin = str(payload.get("email", "")).lower() in ADMIN_EMAILS
+            is_admin = bool(payload.get("ev")) and str(payload.get("email", "")).lower() in ADMIN_EMAILS
         except Exception:
             is_admin = False
     conn = get_conn()
@@ -2360,6 +2815,8 @@ def get_place_trust(place_id: int, request: Request):
 
 class ResolveReportIn(BaseModel):
     action: Literal["dismiss", "fixed", "hide_place"] = "fixed"
+    # "fixed" kèm sửa thông tin quán (bỏ trống = giữ nguyên), làm trong cùng 1 lần
+    edits: Optional[ApprovePlaceIn] = None
 
 
 @app.post("/reports/{report_id}/resolve")
@@ -2368,17 +2825,45 @@ def resolve_report(report_id: int, body: ResolveReportIn, user: dict = Depends(a
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
     try:
-        cur.execute("SELECT place_id FROM place_reports WHERE id=%s", (report_id,))
+        cur.execute(
+            "SELECT r.place_id, r.kind, u.name AS author FROM place_reports r "
+            "LEFT JOIN users u ON u.id = r.user_id WHERE r.id=%s",
+            (report_id,),
+        )
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "Không tìm thấy báo cáo")
+        source = f"Báo sai “{REPORT_KINDS.get(row['kind'], row['kind'])}”" + (f" của {row['author']}" if row.get("author") else "")
+        if body.action == "fixed":
+            edits = _edit_values(body.edits) if body.edits else {}
+            if edits.get("price_min") is not None and edits.get("price_max") is not None \
+                    and edits["price_max"] < edits["price_min"]:
+                raise HTTPException(400, "Giá đến phải lớn hơn hoặc bằng giá từ")
+            cur.execute(
+                "SELECT name, cuisine, address, hours_text, price_min, price_max, note FROM places WHERE id=%s",
+                (row["place_id"],),
+            )
+            before = cur.fetchone() or {}
+            if edits:
+                cur.execute(f"UPDATE places SET {', '.join(f'{c}=%s' for c in edits)} WHERE id=%s",
+                            (*edits.values(), row["place_id"]))
+            changes = describe_edits(before, edits)
+            log_update(cur, row["place_id"], "report",
+                       "; ".join(changes) if changes else f"Đã kiểm tra và cập nhật: {REPORT_KINDS.get(row['kind'], row['kind']).lower()}",
+                       source, user["id"])
+            # báo sai cùng loại của quán này coi như đã xử lý luôn
+            cur.execute(
+                "UPDATE place_reports SET status='resolved', resolved_by=%s, resolved_at=CURRENT_TIMESTAMP "
+                "WHERE place_id=%s AND kind=%s AND status='open' AND id<>%s",
+                (user["id"], row["place_id"], row["kind"], report_id),
+            )
         status = "dismissed" if body.action == "dismiss" else "resolved"
         cur.execute(
             "UPDATE place_reports SET status=%s, resolved_by=%s, resolved_at=CURRENT_TIMESTAMP WHERE id=%s",
             (status, user["id"], report_id),
         )
         if body.action == "hide_place":
-            cur.execute("UPDATE places SET is_active=0 WHERE id=%s", (row["place_id"],))
+            cur.execute("UPDATE places SET is_active=0, review_status='hidden' WHERE id=%s", (row["place_id"],))
         else:
             # thông tin đã được kiểm tra lại -> tính là vừa cập nhật
             cur.execute("UPDATE places SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (row["place_id"],))

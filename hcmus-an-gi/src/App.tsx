@@ -17,10 +17,9 @@ import type { Place } from "./lib/places-data";
 import { generatePlaces, initialPlaces } from "./lib/places-generator";
 import { fetchWalkingRoute } from "./lib/routing";
 import { fetchWalkDistances, type WalkInfo } from "./lib/walking";
-import { LocationPicker, type LatLng } from "./components/LocationPicker";
 import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
-import { ApiError, avatarSrc, fetchMe, geocodePreview, searchHeanaPlaces } from "./lib/api";
+import { avatarSrc, fetchAdminQueue, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
 import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
@@ -44,11 +43,8 @@ import {
   postReview as apiPostReview,
   signup as apiSignup,
   toggleSaveApi,
-  contributePlace,
 
   postChat,
-  scanMenuImages,
-  contributeWithMenu,
   fetchPlaceInfo,
   fetchMenus,
   fetchReviewSummary,
@@ -61,11 +57,9 @@ import {
   type ApiSavedPlace,
   type EmotionContext,
   type PendingChatAction,
-  type ScannedDish,
   type HeanaRankedPlace
 } from "./lib/api";
 import { mapsPinUrl, mapsSearchUrl, splitAddress } from "./lib/maps";
-import { shrinkImage } from "./lib/image";
 import {
   DEFAULT_PREFERENCE,
   type SurveyAnswers,
@@ -89,8 +83,6 @@ import {
   signOut,
   signUp,
   toggleSave,
-  addContribution,
-  getContributions,
   // getGuestPref,
   // setGuestPref,
   // isSurveySkipped,
@@ -105,6 +97,7 @@ import { ChatHome, type NavTarget } from "./components/ChatHome";
 import { PlacePage, ModerationBadge, type PlaceMode } from "./components/PlacePage";
 import { ResultsMapPanel } from "./components/ResultsMapPanel";
 import { ContributeForm } from "./components/ContributeForm";
+import { AdminPage } from "./components/AdminPage";
 import type { Criterion, ListSort } from "./components/ChatExtras";
 import { addViewed, cuisineNudge, loadViewed, recentPlaces, type ViewedPlace } from "./lib/view-history";
 
@@ -123,9 +116,6 @@ import { loginWithFirebaseToken } from "./lib/api";
 import { onAuthStateChanged } from "firebase/auth";
 
 type SavedPlace = Place & { dishes: ApiDish[]; menu_meta?: ApiMenuMeta | null };
-type MenuFile = { file: File; url: string };
-type ScanMeta = { phone: string; hours: string; notes: string };
-const EMPTY_META: ScanMeta = { phone: "", hours: "", notes: "" };
 type SortKey = "near" | "price_asc" | "price_desc";
 
 /** Bỏ dấu tiếng Việt + chữ thường để so khớp tìm kiếm ("pho" khớp "Phở"). */
@@ -304,6 +294,12 @@ export default function App() {
   const [user, setUser] = useState<User | null>(() => restoreSession(useApi));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    if (!isAdmin) { setAdminCount(0); return; }
+    fetchAdminQueue()
+      .then((q) => setAdminCount(q.counts.places + q.counts.reports + q.counts.reviews + q.counts.menus))
+      .catch(() => {});
+  }, [isAdmin]);
     useEffect(() => {
         if (!user || !useApi) {
             setAvatarUrl(null);
@@ -346,7 +342,9 @@ export default function App() {
   
   const [sortBy, setSortBy] = useState<SortKey>("near");
   const [activeId, setActiveId] = useState<number | null>(null);
-  const [tab, setTab] = useState<"list" | "chat" | "me" | "contribute">("list");
+  const [tab, setTab] = useState<"list" | "chat" | "me" | "contribute" | "admin">("list");
+  // admin: tổng số việc đang chờ duyệt (hiện trên nút "Duyệt")
+  const [adminCount, setAdminCount] = useState(0);
   const [intent, setIntent] = useState<Intent>({});
 
   const [chatFilter, setChatFilter] = useState<{ food: string; place: string; suggestedFoods: string[] }>({ food: "", place: "", suggestedFoods: [] });
@@ -405,25 +403,6 @@ export default function App() {
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState("");
   const [regenMsg, setRegenMsg] = useState("");
-  const [contribName, setContribName] = useState("");
-  const [contribCuisine, setContribCuisine] = useState("Cơm");
-  const [contribAddress, setContribAddress] = useState("");
-  const [contribHours, setContribHours] = useState("7:00–20:00");
-  const [contribMin, setContribMin] = useState(""); // bỏ trống → AI tự tính
-  const [contribMax, setContribMax] = useState("");
-  const [contribNote, setContribNote] = useState("");
-  const [contribMapsUrl, setContribMapsUrl] = useState("");
-  // Vị trí quán do người dùng ghim trên bản đồ (chính xác tới cửa quán)
-  const [contribPin, setContribPin] = useState<LatLng | null>(null);
-  const [contribPinHint, setContribPinHint] = useState<(LatLng & { zoom?: number }) | null>(null);
-  const [contribGeoBusy, setContribGeoBusy] = useState(false);
-  const [contribMsg, setContribMsg] = useState("");
-  const [contribBusy, setContribBusy] = useState(false);
-  const [scannedDishes, setScannedDishes] = useState<ScannedDish[]>([]);
-  const [menuMode, setMenuMode] = useState<"scan" | "manual">("scan");
-  const [scanBusy, setScanBusy] = useState(false);
-  const [menuFiles, setMenuFiles] = useState<MenuFile[]>([]);
-  const [scanMeta, setScanMeta] = useState<ScanMeta | null>(null);
   const [activeInfo, setActiveInfo] = useState<ApiPlaceInfo>({ dishes: [], menu_meta: null });
   const [savedApi, setSavedApi] = useState<ApiSavedPlace[]>([]);
   const [viewSavedId, setViewSavedId] = useState<number | null>(null);
@@ -1336,45 +1315,7 @@ export default function App() {
   }
 
 
-  const locMsg = (r: { approx_location: boolean; location_source: string }) =>
-    r.location_source === "client"
-      ? "Đã lưu đúng vị trí bạn ghim."
-      : r.location_source === "maps_link"
-        ? "Đã lấy vị trí chính xác từ link Google Maps."
-        : "Đã định vị theo địa chỉ (chính xác tới số nhà).";
 
-  /** Định vị địa chỉ để xem trước; chỉ tự ghim khi chính xác tới số nhà. */
-  async function locateContribAddress() {
-    const address = contribAddress.trim();
-    if (address.length < 4) {
-      setContribMsg("Nhập địa chỉ trước khi tìm trên bản đồ.");
-      return;
-    }
-    setContribGeoBusy(true);
-    try {
-      const r = await geocodePreview(address, campus);
-      if (!r.found) {
-        setContribPinHint({ lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 });
-        setContribMsg("Không tìm thấy địa chỉ này gần trường — hãy ghim tay trên bản đồ.");
-      } else if (r.precision === "house") {
-        setContribPin({ lat: r.lat, lng: r.lng });
-        setContribPinHint({ lat: r.lat, lng: r.lng, zoom: 18 });
-        setContribMsg(`Đã tìm thấy: ${r.label}. Kiểm tra ghim có đúng cửa quán không, kéo để chỉnh nếu cần.`);
-      } else {
-        // chỉ tới đường/khu vực: KHÔNG tự ghim, đưa bản đồ tới gần đó để người dùng ghim
-        const hint = r.precision === "street" ? { lat: r.lat, lng: r.lng, zoom: 17 }
-          : { lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 };
-        setContribPinHint(hint);
-        setContribMsg(r.precision === "street"
-          ? "Địa chỉ chỉ định vị được tới tuyến đường — hãy bấm đúng cửa quán trên bản đồ."
-          : "Địa chỉ chỉ định vị được tới phường/quận (lệch nhiều) — hãy ghim tay trên bản đồ.");
-      }
-    } catch (e) {
-      setContribMsg(e instanceof Error ? e.message : "Không định vị được địa chỉ.");
-    } finally {
-      setContribGeoBusy(false);
-    }
-  }
 
     async function toggleSavedPlace(placeId: number) {
         if (!user) return;
@@ -1432,54 +1373,9 @@ export default function App() {
             if (next) setUser(next);
         }
     }
-  function clearMenuFiles() {
-    setMenuFiles((prev) => {
-      prev.forEach((m) => URL.revokeObjectURL(m.url));
-      return [];
-    });
-  }
 
-  async function addMenuFiles(list: File[]) {
-    const room = Math.max(0, 10 - menuFiles.length);
-    const picked = list.filter((f) => f.type.startsWith("image/")).slice(0, room);
-    if (list.length > picked.length) setContribMsg("Tối đa 10 ảnh cho mỗi menu.");
-    const shrunk = await Promise.all(picked.map((f) => shrinkImage(f)));
-    setMenuFiles((prev) =>
-      [...prev, ...shrunk.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, 10),
-    );
-  }
 
-  function removeMenuFile(i: number) {
-    setMenuFiles((prev) => {
-      if (prev[i]) URL.revokeObjectURL(prev[i].url);
-      return prev.filter((_, j) => j !== i);
-    });
-  }
 
-  async function runScan() {
-    if (menuFiles.length === 0) return;
-    setScanBusy(true);
-    setContribMsg("");
-    try {
-      const res = await scanMenuImages(menuFiles.map((m) => m.file));
-      const dishes = res.dishes || [];
-      setScannedDishes(dishes);
-      if (res.restaurant_hint && !contribName.trim()) setContribName(String(res.restaurant_hint));
-      if (res.address_hint && !contribAddress.trim()) setContribAddress(String(res.address_hint));
-      setScanMeta({
-        phone: res.phone ?? "",
-        hours: res.hours ?? "",
-        notes: (res.notes ?? []).join("\n"),
-      });
-      setContribMsg(
-        `Đã đọc được ${dishes.length} món từ ${res.images} ảnh. Kiểm tra rồi bấm Gửi (khoảng giá sẽ tự tính).`,
-      );
-    } catch (err) {
-      setContribMsg(err instanceof Error ? err.message : "Scan menu thất bại");
-    } finally {
-      setScanBusy(false);
-    }
-  }
 
   async function submitSurvey(a: SurveyAnswers): Promise<UserPreference> {
     let p: UserPreference;
@@ -1642,134 +1538,6 @@ export default function App() {
     }
   }
 
-    async function submitContribution(e: React.SyntheticEvent) {
-    e.preventDefault();
-    if (!user) {
-      setContribMsg("Cần đăng nhập để đóng góp quán.");
-      setPage("login");
-      return;
-    }
-    const pMin = contribMin.trim() === "" ? undefined : Number(contribMin);
-    const pMax = contribMax.trim() === "" ? undefined : Number(contribMax);
-    if (pMin !== undefined && pMax !== undefined && pMax < pMin) {
-      setContribMsg("Giá max phải ≥ giá min.");
-      return;
-    }
-    if (!useApi && !contribPin) {
-      setContribMsg("Hãy ghim vị trí quán trên bản đồ trước khi lưu.");
-      return;
-    }
-    setContribBusy(true);
-    setContribMsg("");
-    try {
-      if (useApi) {
-        const menuMeta = scanMeta
-          ? {
-            phone: scanMeta.phone.trim() || undefined,
-             hours: menuMode === "scan" ? scanMeta.hours.trim() || undefined : undefined,
-            notes: scanMeta.notes.trim() || undefined,
-          }
-          : undefined;
-        // Có ghim -> gửi toạ độ ghim (chính xác nhất). Không ghim -> server định vị theo link/địa chỉ,
-        // nếu chỉ chính xác tới đường/khu vực server trả 422 needs_pin để người dùng ghim.
-        const payload = {
-          name: contribName.trim(),
-          campus,
-          ...(contribPin ? { lat: contribPin.lat, lng: contribPin.lng } : {}),
-          maps_url: contribMapsUrl.trim() || undefined,
-          price_min: pMin,
-          price_max: pMax,
-          cuisine: contribCuisine.trim(),
-          address: contribAddress.trim(),
-          hours: contribHours.trim(),
-          note: contribNote.trim() || undefined,
-          menu_meta: menuMeta,
-        };
-        const dishesToSend = scannedDishes.filter((d) => d.name.trim())
-        if (scannedDishes.length > 0) {
-          const res = await contributeWithMenu({
-            ...payload,
-            dishes: scannedDishes.map((d) => ({
-              name: d.name.trim(),
-              price: d.price,
-              category: d.category ?? undefined,
-              note: d.note ?? undefined,
-              ingredients: (d.ingredients_text ?? "")
-                .split(/[,;]/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            })),
-            menu_meta: scanMeta
-              ? {
-                  phone: scanMeta.phone.trim() || undefined,
-                  hours: scanMeta.hours.trim() || undefined,
-                  notes: scanMeta.notes.trim() || undefined,
-                }
-              : undefined,
-          });
-          setContribMsg(
-            `Đã lưu quán #${res.id} + ${res.dishes_saved} món. ${locMsg(res)}`,
-          );
-        } else {
-          const res = await contributePlace(payload);
-          setContribMsg(`Đã lưu quán (id=${res.id}). ${locMsg(res)}`);
-        }
-        setScannedDishes([]);
-        clearMenuFiles();
-        setScanMeta(null);
-        await loadFromApi();
-      } else {
-        const list = addContribution({
-          name: contribName.trim(),
-          campus,
-          lat: contribPin!.lat,
-          lng: contribPin!.lng,
-          price_min: pMin ?? 0,
-          price_max: pMax ?? pMin ?? 0,
-          cuisine: contribCuisine.trim(),
-          address: contribAddress.trim(),
-          hours: contribHours.trim(),
-          note: contribNote.trim() || undefined,
-          authorName: user.name,
-        });
-        setPlaces((prev) => {
-          const mapped = list.map((c) => ({
-            id: c.id,
-            name: c.name,
-            campus: c.campus,
-            lat: c.lat,
-            lng: c.lng,
-            price_min: c.price_min,
-            price_max: c.price_max,
-            cuisine: c.cuisine,
-            address: c.address,
-            hours: c.hours,
-          }));
-          const ids = new Set(mapped.map((m) => m.id));
-          return [...mapped, ...prev.filter((p) => !ids.has(p.id))];
-        });
-        setContribMsg("Đã lưu quán.");
-      }
-      setContribName("");
-      setContribPin(null);
-      setContribPinHint(null);
-      setContribNote("");
-      setContribMapsUrl("");
-      setContribMin("");
-      setContribMax("");
-      if (!useApi) setTab("list");
-    } catch (err) {
-      const d = err instanceof ApiError ? (err.detail as { code?: string; lat?: number | null; lng?: number | null; precision?: string | null } | null) : null;
-      if (d?.code === "needs_pin") {
-        setContribPinHint(d.lat != null && d.lng != null && d.precision === "street"
-          ? { lat: d.lat, lng: d.lng, zoom: 17 }
-          : { lat: CAMPUSES[campus].lat, lng: CAMPUSES[campus].lng, zoom: 16 });
-      }
-      setContribMsg(err instanceof Error ? err.message : "Lỗi gửi đóng góp");
-    } finally {
-      setContribBusy(false);
-    }
-  }
 
   function WelcomeGate({ onLogin, onSurvey }: { onLogin: () => void; onSurvey: () => void }) {
     return (
@@ -1870,6 +1638,8 @@ export default function App() {
           <ChatHome
             sidePlaceId={sidePanel ? active.id : null}
             busy={chatBusy}
+            isAdmin={isAdmin}
+            adminCount={adminCount}
             listLimit={resultLimit ?? 15}
             showStarter={!chatStarted}
             criteria={criteria}
@@ -1922,6 +1692,12 @@ export default function App() {
         {screen === "place" && active && (
           <PlacePage
             key={sidePanel ? "panel" : "page"}
+            dishCount={activeInfo.dishes.length}
+            onMenuAdded={async () => {
+              const id = active.id;
+              setActiveInfo(await fetchPlaceInfo(id).catch(() => activeInfo));
+              void loadFromApi();
+            }}
             variant={sidePanel ? "panel" : "page"}
             mode={placeMode}
             place={active}
@@ -2006,6 +1782,11 @@ export default function App() {
           <button type="button" className="chip" onClick={() => setScreen("chat")}>
             ← Trò chuyện
           </button>
+          {isAdmin && (
+            <button type="button" className={tab === "admin" ? "chip is-on" : "chip"} onClick={() => setTab("admin")}>
+              🛡 Duyệt{adminCount > 0 ? ` (${adminCount})` : ""}
+            </button>
+          )}
           <button type="button" className="chip" title="Tải lại quán" onClick={reloadPlaces}>
             <RefreshCw size={16} style={{ marginRight: 6, verticalAlign: "middle" }} />
             Tải quán mới
@@ -2203,6 +1984,20 @@ export default function App() {
               </form>
             </div>
           )}
+
+          {tab === "admin" && isAdmin && (
+            <AdminPage
+              onCount={setAdminCount}
+              onChanged={() => { void loadFromApi(); }}
+              onOpenPlace={(id) => {
+                setActiveId(id);
+                setPlaceMode("detail");
+                setPlaceReturn("classic");
+                setScreen("place");
+              }}
+            />
+          )}
+          {tab === "admin" && !isAdmin && <p className="muted">Bạn không có quyền admin.</p>}
 
           {tab === "contribute" && (
             <ContributeForm

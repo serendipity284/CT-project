@@ -1,15 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
+  addPlaceMenu,
+  checkDuplicate,
   contributePlace,
   contributeWithMenu,
+  fetchMyContributions,
   geocodePreview,
-  scanMenuImages,
+  type MyContribution,
+  type DuplicateCandidate,
   type DuplicateDetail,
-  type ScannedDish,
+  type ScanResult,
 } from "../lib/api";
 import { CAMPUSES, type CampusId } from "../lib/campuses";
-import { shrinkImage } from "../lib/image";
 import { addContribution, type ContributedPlace } from "../lib/storage";
 import {
   EMPTY_HOURS,
@@ -25,11 +28,10 @@ import {
 import { openStatus } from "../lib/open-status";
 import { OpenBadge } from "./ChatExtras";
 import { LocationPicker, type LatLng } from "./LocationPicker";
+import { MenuEditor, dishPayload, type Dish } from "./MenuEditor";
 
 type Step = 1 | 2 | 3;
 type MenuMode = "scan" | "manual" | "none";
-type MenuFile = { file: File; url: string };
-type Dish = ScannedDish & { priceText?: string };
 
 type Props = {
   campus: CampusId;
@@ -52,6 +54,13 @@ const STEPS: { n: Step; label: string }[] = [
   { n: 3, label: "Xác nhận" },
 ];
 
+const STATUS: Record<MyContribution["review_status"], string> = {
+  pending: "Chờ duyệt",
+  approved: "Đã duyệt",
+  rejected: "Bị từ chối",
+  hidden: "Đã ẩn",
+};
+
 const REASON: Record<DuplicateDetail["candidates"][number]["reason"], string> = {
   same_name: "trùng tên",
   same_spot: "cùng vị trí",
@@ -63,7 +72,6 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
   const [step, setStep] = useState<Step>(1);
   // ---- bước 1: menu
   const [menuMode, setMenuMode] = useState<MenuMode>(useApi ? "scan" : "none");
-  const [files, setFiles] = useState<MenuFile[]>([]);
   const [dishes, setDishes] = useState<Dish[]>([]);
   const [scanBusy, setScanBusy] = useState(false);
   const [scanNotes, setScanNotes] = useState("");
@@ -85,7 +93,23 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [dupe, setDupe] = useState<DuplicateDetail | null>(null);
-  const [done, setDone] = useState<{ id: number | null; name: string; dishes: number } | null>(null);
+  // kiểm tra trùng ngay ở bước 2: quán nghi trùng + người dùng đã xác nhận "quán khác"
+  const [early, setEarly] = useState<{ candidates: DuplicateCandidate[]; can_force: boolean } | null>(null);
+  const [notDupe, setNotDupe] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [done, setDone] = useState<{ id: number | null; name: string; dishes: number; merged?: boolean; pending?: boolean } | null>(null);
+  // quán mình đã gửi + trạng thái duyệt
+  const [mine, setMine] = useState<MyContribution[]>([]);
+  const loadMine = () => {
+    if (useApi && userName) fetchMyContributions().then(setMine).catch(() => setMine([]));
+  };
+  useEffect(loadMine, [useApi, userName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // đổi tên quán / ghim -> phải kiểm tra trùng lại
+  useEffect(() => {
+    setNotDupe(false);
+    setEarly(null);
+  }, [name, pin?.lat, pin?.lng]);
 
   const topCuisines = useMemo(() => {
     const count = new Map<string, number>();
@@ -102,38 +126,16 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
   const hoursText = formatHours(hours);
 
   // ------------------------------------------------------------------ bước 1
-  async function addFiles(list: File[]) {
-    const room = Math.max(0, 10 - files.length);
-    const picked = list.filter((f) => f.type.startsWith("image/")).slice(0, room);
-    if (list.length > picked.length) setMsg("Tối đa 10 ảnh cho mỗi menu.");
-    const shrunk = await Promise.all(picked.map((f) => shrinkImage(f)));
-    setFiles((prev) => [...prev, ...shrunk.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, 10));
+  /** AI đọc menu xong -> điền sẵn các ô còn trống ở bước 2 (không ghi đè thứ người dùng đã nhập) */
+  function onScanned(res: ScanResult) {
+    if (res.restaurant_hint && !name.trim()) setName(String(res.restaurant_hint));
+    if (res.address_hint && !address.trim()) setAddress(String(res.address_hint));
+    if (res.cuisine_hint && !cuisine.trim()) setCuisine(matchCuisine(String(res.cuisine_hint), topCuisines));
+    if (res.phone && !phone.trim()) setPhone(String(res.phone));
+    const h = parseHours(res.hours);
+    if (h && hours.mode === "unknown") setHours(h);
+    setScanNotes((res.notes ?? []).join("\n"));
   }
-
-  async function runScan() {
-    if (!files.length) return;
-    setScanBusy(true);
-    setMsg("");
-    try {
-      const res = await scanMenuImages(files.map((f) => f.file));
-      setDishes((res.dishes || []).map((d) => ({ ...d, priceText: toThousand(d.price) })));
-      // AI điền sẵn các ô còn trống ở bước 2 (không ghi đè thứ người dùng đã nhập)
-      if (res.restaurant_hint && !name.trim()) setName(String(res.restaurant_hint));
-      if (res.address_hint && !address.trim()) setAddress(String(res.address_hint));
-      if (res.cuisine_hint && !cuisine.trim()) setCuisine(matchCuisine(String(res.cuisine_hint), topCuisines));
-      if (res.phone && !phone.trim()) setPhone(String(res.phone));
-      const h = parseHours(res.hours);
-      if (h && hours.mode === "unknown") setHours(h);
-      setScanNotes((res.notes ?? []).join("\n"));
-      setMsg(`AI đọc được ${res.dishes?.length ?? 0} món từ ${res.images} ảnh. Bạn kiểm tra lại giá, rồi bấm "Tiếp tục".`);
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Đọc menu thất bại");
-    } finally {
-      setScanBusy(false);
-    }
-  }
-
-  const patchDish = (i: number, p: Partial<Dish>) => setDishes((prev) => prev.map((d, j) => (j === i ? { ...d, ...p } : d)));
 
   // ------------------------------------------------------------------ bước 2
   function useMyLocation() {
@@ -230,22 +232,13 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
           menu_meta: phone.trim() || scanNotes.trim()
             ? { phone: phone.trim() || undefined, notes: scanNotes.trim() || undefined }
             : undefined,
-          force,
+          force: force || notDupe,
         };
         const res = validDishes.length
-          ? await contributeWithMenu({
-              ...payload,
-              dishes: validDishes.map((d) => ({
-                name: d.name.trim(),
-                price: d.price,
-                category: d.category ?? undefined,
-                note: d.note ?? undefined,
-                ingredients: (d.ingredients_text ?? "").split(/[,;]/).map((s) => s.trim()).filter(Boolean),
-              })) as ScannedDish[],
-            })
+          ? await contributeWithMenu({ ...payload, dishes: dishPayload(validDishes) })
           : await contributePlace(payload);
-        setDone({ id: res.id, name: name.trim(), dishes: validDishes.length });
-        await onSavedApi(res.id);
+        setDone({ id: res.id, name: name.trim(), dishes: validDishes.length, pending: true });
+        loadMine();
       } else {
         const list = addContribution({
           name: name.trim(),
@@ -282,9 +275,50 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
     }
   }
 
+  /** Quán đã có -> gửi các món vừa nhập vào quán đó thay vì tạo quán mới */
+  async function mergeInto(c: DuplicateCandidate) {
+    if (!userName) return onLogin();
+    setBusy(true);
+    setMsg("");
+    try {
+      const r = await addPlaceMenu(c.id, dishPayload(validDishes), phone.trim() || scanNotes.trim()
+        ? { phone: phone.trim() || undefined, notes: scanNotes.trim() || undefined } : undefined);
+      setDone({ id: c.id, name: c.name, dishes: r.added + r.updated, merged: true });
+      await onSavedApi(c.id);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Không bổ sung được menu");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** "Xem lại →": kiểm tra lỗi, rồi hỏi server có quán nghi trùng không (trước khi sang bước 3) */
+  async function goReview() {
+    const errs = step2Errors();
+    if (errs.length) return setMsg(errs.join(" "));
+    setMsg("");
+    setDupe(null);
+    if (useApi && !notDupe) {
+      setChecking(true);
+      try {
+        const r = await checkDuplicate({ campus, name: name.trim(), ...(pin ? { lat: pin.lat, lng: pin.lng } : {}) });
+        if (r.candidates.length) {
+          setEarly(r);
+          return;
+        }
+      } catch {
+        /* lỗi mạng: bỏ qua, server vẫn kiểm tra lại lúc gửi */
+      } finally {
+        setChecking(false);
+      }
+    }
+    setEarly(null);
+    setStep(3);
+  }
+
   function reset() {
-    files.forEach((f) => URL.revokeObjectURL(f.url));
-    setStep(1); setMenuMode(useApi ? "scan" : "none"); setFiles([]); setDishes([]); setScanNotes("");
+    setStep(1); setMenuMode(useApi ? "scan" : "none"); setDishes([]); setScanNotes("");
+    setEarly(null); setNotDupe(false);
     setName(""); setCuisine(""); setHours(EMPTY_HOURS); setPriceMin(""); setPriceMax(""); setPhone(""); setNote("");
     setAddress(""); setMapsUrl(""); setPin(null); setPinHint(null); setGpsMsg(""); setMsg(""); setDupe(null); setDone(null);
   }
@@ -294,13 +328,17 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
     return (
       <div className="stack hx-contrib cf">
         <div className="cf-done">
-          <h3>🎉 Đã thêm “{done.name}”</h3>
+          <h3>{done.pending ? `📨 Đã gửi “${done.name}”, đang chờ admin duyệt` : done.merged ? `🎉 Đã bổ sung menu cho “${done.name}”` : `🎉 Đã thêm “${done.name}”`}</h3>
           <p className="muted">
-            {done.dishes ? `Kèm ${done.dishes} món. ` : ""}Cảm ơn bạn đã đóng góp! Người khác có thể bấm “Thông tin vẫn đúng”
-            hoặc báo sai để quán luôn được cập nhật.
+            {done.merged
+              ? `${done.dishes} món được thêm hoặc cập nhật giá. `
+              : done.dishes ? `Kèm ${done.dishes} món. ` : ""}
+            {done.pending
+              ? "Quán sẽ hiện trong kết quả tìm ngay khi admin duyệt. Bạn theo dõi trạng thái ở mục “Quán bạn đã gửi”."
+              : "Cảm ơn bạn đã đóng góp! Người khác có thể bấm “Thông tin vẫn đúng” hoặc báo sai để quán luôn được cập nhật."}
           </p>
           <div className="row wrap">
-            {done.id != null && <button type="button" className="btn-primary" onClick={() => onOpenPlace(done.id!)}>Xem quán</button>}
+            {done.id != null && !done.pending && <button type="button" className="btn-primary" onClick={() => onOpenPlace(done.id!)}>Xem quán</button>}
             <button type="button" className="chip" onClick={reset}>+ Thêm quán khác</button>
           </div>
         </div>
@@ -314,6 +352,23 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
       <p className="muted">Thêm quán quanh <strong>{CAMPUSES[campus].short}</strong>. Chụp menu trước, AI sẽ điền sẵn phần lớn thông tin.</p>
       {!userName && (
         <button className="btn-primary" type="button" onClick={onLogin}>Đăng nhập để đóng góp</button>
+      )}
+
+      {mine.length > 0 && (
+        <details className="cf-mine" open={mine.some((m) => m.review_status !== "approved")}>
+          <summary>Quán bạn đã gửi ({mine.length})</summary>
+          <ul>
+            {mine.map((m) => (
+              <li key={m.id}>
+                <span className={`cf-st is-${m.review_status}`}>{STATUS[m.review_status]}</span>
+                {m.review_status === "approved"
+                  ? <button type="button" className="alley-link" onClick={() => onOpenPlace(m.id)}>{m.name}</button>
+                  : <b>{m.name}</b>}
+                {m.review_status === "rejected" && m.review_note && <span className="muted"> — lý do: {m.review_note}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <ol className="cf-steps" aria-label="Các bước">
@@ -335,80 +390,12 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
             <button type="button" className={menuMode === "none" ? "chip is-on" : "chip"} onClick={() => setMenuMode("none")}>Quán không có menu</button>
           </div>
 
-          {menuMode === "scan" && (
-            <>
-              <p className="muted">Menu nhiều trang thì chọn nhiều ảnh (tối đa 10). AI đọc món, giá, và cả tên quán, giờ mở, SĐT nếu có trên menu.</p>
-              <input type="file" accept="image/*" multiple capture="environment"
-                disabled={!userName || scanBusy || files.length >= 10}
-                onChange={(e) => {
-                  const list = Array.from(e.target.files ?? []);
-                  e.target.value = "";
-                  if (list.length) void addFiles(list);
-                }} />
-              {files.length > 0 && (
-                <div className="thumbs">
-                  {files.map((m, i) => (
-                    <div key={m.url} className="thumb">
-                      <img src={m.url} alt={`Trang ${i + 1}`} />
-                      <span>Trang {i + 1}</span>
-                      <button type="button" className="chip" disabled={scanBusy} onClick={() => {
-                        URL.revokeObjectURL(m.url);
-                        setFiles((prev) => prev.filter((_, j) => j !== i));
-                      }}>Xóa</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {files.length > 0 && (
-                <button type="button" className="btn-primary" disabled={scanBusy || !userName} onClick={() => void runScan()}>
-                  {scanBusy ? "AI đang đọc menu… (vài chục giây)" : `AI đọc menu (${files.length} ảnh)`}
-                </button>
-              )}
-            </>
-          )}
-
           {menuMode === "none" && (
             <p className="muted">Không sao, bạn bấm “Tiếp tục” và nhập khoảng giá ở bước sau là được.</p>
           )}
-
-          {(menuMode === "manual" || dishes.length > 0) && menuMode !== "none" && (
-            <div className="dish-list">
-              {dishes.length > 0 && (
-                <p className="hx-legend">
-                  <b>{dishes.length} món.</b> Giá nhập theo <b>nghìn đồng</b> (gõ <b>35</b> = 35.000đ).
-                  {menuMode === "scan" && " Ô viền cam là món AI chưa đọc được giá."}{" "}
-                  <b>Thành phần</b> là tùy chọn (dùng để lọc dị ứng); bỏ trống thì hệ thống tự suy luận.
-                </p>
-              )}
-              {dishes.map((d, i) => (
-                <div key={i} className="hx-dish-card">
-                  <div className="hx-dish-grid">
-                    <label><span>Tên món</span>
-                      <input className="field" placeholder="Tên món" value={d.name} onChange={(e) => patchDish(i, { name: e.target.value })} />
-                    </label>
-                    <label><span>Nhóm</span>
-                      <input className="field tiny" placeholder="VD: Cơm" value={d.category ?? ""} onChange={(e) => patchDish(i, { category: e.target.value || null })} />
-                    </label>
-                    <label className={d.price == null ? "is-warn" : ""}>
-                      <span>Giá (nghìn đ){d.price == null ? " · chưa rõ" : ""}</span>
-                      <input className="field tiny" inputMode="decimal" placeholder="35"
-                        value={d.priceText ?? toThousand(d.price)}
-                        onChange={(e) => patchDish(i, { priceText: e.target.value, price: parseThousand(e.target.value) })} />
-                    </label>
-                    <button type="button" className="chip" onClick={() => setDishes((prev) => prev.filter((_, j) => j !== i))}>Xóa</button>
-                  </div>
-                  {d.ingredients_text === undefined ? (
-                    <button type="button" className="hx-ing-add" onClick={() => patchDish(i, { ingredients_text: "" })}>+ Nhập thành phần</button>
-                  ) : (
-                    <label><span>Thành phần (cách nhau bằng dấu phẩy)</span>
-                      <input className="field" placeholder="VD: sườn, bì, trứng, đồ chua" value={d.ingredients_text}
-                        onChange={(e) => patchDish(i, { ingredients_text: e.target.value })} />
-                    </label>
-                  )}
-                </div>
-              ))}
-              <button type="button" className="chip" onClick={() => setDishes((prev) => [...prev, { name: "", price: null, priceText: "" }])}>+ Thêm món</button>
-            </div>
+          {menuMode !== "none" && (
+            <MenuEditor mode={menuMode} dishes={dishes} onDishes={setDishes} canScan={!!userName}
+              onScanResult={onScanned} onBusyChange={setScanBusy} />
           )}
 
           {msg && <p className={/lỗi|thất bại|tối đa|không/i.test(msg) ? "error" : "muted"}>{msg}</p>}
@@ -520,16 +507,47 @@ export function ContributeForm({ campus, userName, useApi, cuisines, onLogin, on
             <LocationPicker campus={campus} value={pin} onChange={setPin} hint={pinHint} />
           </div>
 
+          {early && (
+            <div className="cf-dupe" role="alert">
+              <strong>Có thể quán này đã có trên HEANA rồi:</strong>
+              {early.candidates.map((c) => (
+                <div key={c.id} className="cf-dupe-row">
+                  <div>
+                    <b>{c.name}</b>{" "}
+                    <span className="muted">
+                      · {REASON[c.reason]}{c.distance_m != null ? ` · cách ${c.distance_m} m` : ""}
+                      {c.dish_count != null ? ` · ${c.dish_count ? `${c.dish_count} món trong menu` : "chưa có menu"}` : ""}
+                    </span>
+                    <div className="muted">{c.address}</div>
+                  </div>
+                  <div className="row wrap">
+                    {validDishes.length > 0 && (
+                      <button type="button" className="btn-primary" disabled={busy} onClick={() => void mergeInto(c)}>
+                        {busy ? "Đang gửi…" : `Thêm ${validDishes.length} món vào quán này`}
+                      </button>
+                    )}
+                    <button type="button" className="chip" onClick={() => onOpenPlace(c.id)}>Xem quán</button>
+                  </div>
+                </div>
+              ))}
+              {early.can_force ? (
+                <button type="button" className="alley-btn" onClick={() => { setNotDupe(true); setEarly(null); setStep(3); }}>
+                  Không phải, đây là quán khác — tiếp tục
+                </button>
+              ) : (
+                <p className="muted">
+                  Quán trùng tên đã có. {validDishes.length ? "Bạn thêm món vào quán đó, hoặc" : "Bạn"} mở quán đó để bổ sung menu / báo sai thông tin nhé.
+                </p>
+              )}
+            </div>
+          )}
+
           {msg && <p className="error">{msg}</p>}
           <div className="cf-nav">
             <button type="button" className="chip" onClick={() => setStep(1)}>← Menu</button>
-            <button type="button" className="btn-primary" onClick={() => {
-              const errs = step2Errors();
-              if (errs.length) return setMsg(errs.join(" "));
-              setMsg("");
-              setDupe(null);
-              setStep(3);
-            }}>Xem lại →</button>
+            <button type="button" className="btn-primary" disabled={checking} onClick={() => void goReview()}>
+              {checking ? "Đang kiểm tra trùng…" : "Xem lại →"}
+            </button>
           </div>
         </section>
       )}

@@ -37,6 +37,15 @@ def ensure_contribution_schema(conn, database: str) -> None:
             cur.execute("ALTER TABLE places ADD COLUMN note VARCHAR(500) NULL")
         if "contributed_by" not in have:
             cur.execute("ALTER TABLE places ADD COLUMN contributed_by VARCHAR(64) NULL")
+        # duyệt quán: quán cũ coi như đã duyệt; quán mới đóng góp = pending (ẩn) tới khi admin duyệt
+        if "review_status" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN review_status VARCHAR(16) NOT NULL DEFAULT 'approved'")
+        if "review_note" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN review_note VARCHAR(300) NULL")
+        if "reviewed_by" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN reviewed_by VARCHAR(64) NULL")
+        if "reviewed_at" not in have:
+            cur.execute("ALTER TABLE places ADD COLUMN reviewed_at TIMESTAMP NULL")
         cur.execute(
             "CREATE TABLE IF NOT EXISTS contribute_events ("
             "id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64) NOT NULL, ip VARCHAR(64) NOT NULL, "
@@ -53,6 +62,28 @@ def ensure_contribution_schema(conn, database: str) -> None:
             "resolved_by VARCHAR(64) NULL, resolved_at TIMESTAMP NULL, "
             "KEY ix_pr_place (place_id, status), "
             "CONSTRAINT fk_pr_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        # thông báo công khai trên trang quán: admin đã sửa gì, theo nguồn nào
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS place_updates ("
+            "id INT AUTO_INCREMENT PRIMARY KEY, place_id INT NOT NULL, kind VARCHAR(20) NOT NULL, "
+            "summary VARCHAR(600) NOT NULL, source VARCHAR(200) NULL, actor VARCHAR(64) NULL, "
+            "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "KEY ix_pu_place (place_id, created_at), "
+            "CONSTRAINT fk_pu_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        # nhật ký bổ sung menu: để admin xem lại và hoàn tác nếu sai
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS menu_changes ("
+            "id INT AUTO_INCREMENT PRIMARY KEY, place_id INT NOT NULL, user_id VARCHAR(64) NOT NULL, "
+            "added_ids TEXT NULL, updated_items TEXT NULL, "
+            "status VARCHAR(16) NOT NULL DEFAULT 'open', "
+            "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "reviewed_by VARCHAR(64) NULL, reviewed_at TIMESTAMP NULL, "
+            "KEY ix_mc_status (status, created_at), "
+            "CONSTRAINT fk_mc_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         )
         conn.commit()
@@ -179,7 +210,17 @@ def place_trust(cur, place_id: int, include_reports: bool = False) -> dict:
         {"kind": r["kind"], "label": REPORT_KINDS.get(r["kind"], r["kind"]), "count": int(r["n"])}
         for r in (_row(x, ("kind", "n")) for x in cur.fetchall())
     ]
+    cur.execute(
+        "SELECT kind, summary, source, created_at FROM place_updates WHERE place_id=%s "
+        "AND created_at > CURRENT_TIMESTAMP - INTERVAL 90 DAY ORDER BY created_at DESC, id DESC LIMIT 5",
+        (place_id,),
+    )
+    updates = [
+        {"kind": u["kind"], "summary": u["summary"], "source": u["source"], "created_at": _iso(u["created_at"])}
+        for u in (_row(x, ("kind", "summary", "source", "created_at")) for x in cur.fetchall())
+    ]
     out: dict[str, Any] = {
+        "updates": updates,
         "contributor": p["contributor"],
         "created_at": _iso(p["created_at"]),
         "updated_at": _iso(p["updated_at"]),
@@ -200,6 +241,55 @@ def place_trust(cur, place_id: int, include_reports: bool = False) -> dict:
             for r in (_row(x, ("id", "kind", "detail", "created_at", "author")) for x in cur.fetchall())
         ]
     return out
+
+
+# ---------------------------------------------------------------------------
+# Thông báo cập nhật trên trang quán
+# ---------------------------------------------------------------------------
+
+EDIT_LABELS = {
+    "name": "Tên quán", "cuisine": "Loại món", "address": "Địa chỉ", "hours_text": "Giờ mở",
+    "price": "Giá", "note": "Ghi chú",
+}
+
+
+def _k(v: Any) -> str:
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return str(v)
+    if n <= 0:
+        return "?"
+    return f"{n / 1000:g}k" if n >= 1000 else f"{n}đ"
+
+
+def _price_text(lo: Any, hi: Any) -> str:
+    lo, hi = int(lo or 0), int(hi or 0)
+    if not lo and not hi:
+        return "chưa rõ"
+    return _k(lo or hi) if not hi or hi == lo else f"{_k(lo)}–{_k(hi)}"
+
+
+def describe_edits(before: dict, after: dict) -> list[str]:
+    """So thông tin quán trước / sau khi sửa -> ["Giờ mở: 6:00–14:00 → 6:00–13:00", "Giá: 30k–35k → 30k–40k"]."""
+    out: list[str] = []
+    for col in ("name", "cuisine", "address", "hours_text", "note"):
+        if col in after and (after[col] or "") != (before.get(col) or ""):
+            out.append(f"{EDIT_LABELS[col]}: {before.get(col) or 'trống'} → {after[col] or 'trống'}")
+    if "price_min" in after or "price_max" in after:
+        lo = after.get("price_min", before.get("price_min"))
+        hi = after.get("price_max", before.get("price_max"))
+        old, new = _price_text(before.get("price_min"), before.get("price_max")), _price_text(lo, hi)
+        if old != new:
+            out.append(f"Giá: {old} → {new}")
+    return out
+
+
+def log_update(cur, place_id: int, kind: str, summary: str, source: Optional[str], actor: Optional[str]) -> None:
+    cur.execute(
+        "INSERT INTO place_updates (place_id, kind, summary, source, actor) VALUES (%s,%s,%s,%s,%s)",
+        (place_id, kind, summary[:600], (source or "")[:200] or None, actor),
+    )
 
 
 def _iso(v: Any) -> Optional[str]:
