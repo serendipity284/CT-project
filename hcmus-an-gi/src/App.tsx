@@ -790,9 +790,18 @@ export default function App() {
     })() ??
     ranked[0] ?? null;
 
-  // Danh sách trong khung chat sau khi bấm nút sắp xếp nhanh ("best" giữ thứ tự gốc)
+  // "Phù hợp nhất" theo điểm ranking backend; các sort nhanh khác vẫn override riêng.
   const chatResults = useMemo(() => {
-    if (listSort === "best") return ranked;
+    if (listSort === "best") {
+      if (!serverResults) return ranked;
+      const backendOrder = new Map(serverResults.map((row, index) => [row.place_id, { score: row.score, index }]));
+      return [...ranked].sort((a, b) => {
+        const aInfo = backendOrder.get(a.id);
+        const bInfo = backendOrder.get(b.id);
+        if (!aInfo || !bInfo) return 0;
+        return bInfo.score - aInfo.score || aInfo.index - bInfo.index;
+      });
+    }
     const list = [...ranked];
     const known = (p: { price_min: number; price_max: number }) => p.price_max > 0 || p.price_min > 0;
     const low = (p: { price_min: number; price_max: number }) => p.price_min > 0 ? p.price_min : p.price_max;
@@ -804,7 +813,7 @@ export default function App() {
       return Number(!!rb) - Number(!!ra) || (rb?.avg ?? 0) - (ra?.avg ?? 0) || (rb?.count ?? 0) - (ra?.count ?? 0) || a.meters - b.meters;
     });
     return list;
-  }, [ranked, listSort, ratings]);
+  }, [ranked, listSort, ratings, serverResults]);
 
   // Tiêu chí AI đã hiểu -> hiện thành thẻ trên danh sách quán, bấm ✕ để bỏ
   const criteria = useMemo<Criterion[]>(() => {
