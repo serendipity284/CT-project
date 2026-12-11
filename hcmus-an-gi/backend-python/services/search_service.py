@@ -67,6 +67,7 @@ def rows_to_candidates(
                 price=int(d["price"]),
                 ingredients=list(ingredients),
                 place_id=pid,
+                role=d.get("dish_role") or "main",
             )
         )
 

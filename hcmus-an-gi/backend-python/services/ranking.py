@@ -76,6 +76,7 @@ class DishCandidate:
     price: int
     ingredients: list[str]
     place_id: int
+    role: str = "main"  # main | side | drink | topping
 
 
 @dataclass
@@ -379,7 +380,14 @@ def hard_filter(
 
         # 3. Lọc theo tên món & khoảng giá [min_price, max_price] trên tập món an toàn
         valid_dishes: list[DishCandidate] = []
-        for dish in allergy_safe_dishes:
+        # Không tìm món cụ thể -> chỉ xét MÓN CHÍNH: ly trà đá 3k / topping 5k không làm quán "vừa túi tiền".
+        # Có tên món (VD "trà sữa") -> xét mọi món để vẫn tìm được đồ uống / món phụ.
+        price_pool = allergy_safe_dishes
+        if not req_norm:
+            mains = [d for d in allergy_safe_dishes if d.role == "main"]
+            if mains:
+                price_pool = mains
+        for dish in price_pool:
             if req_norm and not dish_matches(required_dish, dish.dish_name):
                 continue
             if min_price is not None or max_price is not None:

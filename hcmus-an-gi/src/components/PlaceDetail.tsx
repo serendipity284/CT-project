@@ -66,7 +66,12 @@ export function PlaceDetail({ place, campus, rating, reviews, onOpenBigMap }: Pr
         <dl className="hx-info">
           <dt>Món</dt><dd>{place.cuisine}</dd>
           <dt>Giá</dt>
-          <dd>{place.price_max > 0 ? `${vnd(place.price_min)} – ${vnd(place.price_max)}` : "Chưa rõ"}</dd>
+          <dd>{place.price_max > 0 ? `${vnd(place.price_min)} – ${vnd(place.price_max)}` : "Chưa rõ"}
+            {(place.extra_price_max ?? 0) > 0 && (
+              <span className="hx-muted"> · món phụ / nước: {place.extra_price_min === place.extra_price_max
+                ? vnd(place.extra_price_max!) : `${vnd(place.extra_price_min!)} – ${vnd(place.extra_price_max!)}`}</span>
+            )}
+          </dd>
           <dt>Giờ mở cửa</dt><dd>{place.hours}</dd>
           <dt>Địa chỉ</dt><dd>{address}{note ? ` (${note})` : ""}</dd>
           <dt>Cách {origin.short}</dt><dd>{place.meters} m · khoảng {walkMinutes(place.meters)} phút đi bộ</dd>

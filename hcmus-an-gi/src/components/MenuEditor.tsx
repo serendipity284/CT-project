@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { scanMenuImages, type ScannedDish, type ScanResult } from "../lib/api";
+import { DISH_ROLE_LABEL, scanMenuImages, type DishRole, type ScannedDish, type ScanResult } from "../lib/api";
 import { parseThousand, toThousand } from "../lib/contrib-format";
 import { shrinkImage } from "../lib/image";
 
@@ -14,6 +14,7 @@ export function dishPayload(dishes: Dish[]): ScannedDish[] {
       name: d.name.trim(),
       price: d.price,
       category: d.category ?? undefined,
+      role: d.role ?? undefined,
       note: d.note ?? undefined,
       ingredients: (d.ingredients_text ?? "").split(/[,;]/).map((s) => s.trim()).filter(Boolean),
     })) as ScannedDish[];
@@ -104,7 +105,8 @@ export function MenuEditor({ mode, dishes, onDishes, canScan, onScanResult, onBu
             <p className="hx-legend">
               <b>{dishes.length} món.</b> Giá nhập theo <b>nghìn đồng</b> (gõ <b>35</b> = 35.000đ).
               {mode === "scan" && " Ô viền cam là món AI chưa đọc được giá."}{" "}
-              <b>Thành phần</b> là tùy chọn (dùng để lọc dị ứng); bỏ trống thì hệ thống tự suy luận.
+              <b>Thành phần</b> là tùy chọn (dùng để lọc dị ứng); bỏ trống thì hệ thống tự suy luận.{" "}
+              <b>Loại</b>: chỉ <b>món chính</b> được tính vào khoảng giá quán; món phụ, nước, topping hiện giá riêng.
             </p>
           )}
           {dishes.map((d, i) => (
@@ -115,6 +117,15 @@ export function MenuEditor({ mode, dishes, onDishes, canScan, onScanResult, onBu
                 </label>
                 <label><span>Nhóm</span>
                   <input className="field tiny" placeholder="VD: Cơm" value={d.category ?? ""} onChange={(e) => patch(i, { category: e.target.value || null })} />
+                </label>
+                <label title="Chỉ món chính được tính vào khoảng giá của quán"><span>Loại</span>
+                  <select className="field tiny" value={d.role ?? ""}
+                    onChange={(e) => patch(i, { role: (e.target.value || null) as DishRole | null })}>
+                    <option value="">AI tự xếp</option>
+                    {(Object.keys(DISH_ROLE_LABEL) as DishRole[]).map((r) => (
+                      <option key={r} value={r}>{DISH_ROLE_LABEL[r]}</option>
+                    ))}
+                  </select>
                 </label>
                 <label className={d.price == null ? "is-warn" : ""}>
                   <span>Giá (nghìn đ){d.price == null ? " · chưa rõ" : ""}</span>

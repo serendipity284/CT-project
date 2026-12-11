@@ -222,3 +222,15 @@ Trước đây nút "Bổ sung menu" ở trang quán chỉ thêm món mới (ho�
 | DB | Không đổi schema: món bị xóa lưu trong `menu_changes.updated_items` với `deleted: true`, đổi tên có `old_name` |
 | Frontend | `AddMenuPanel.tsx` (danh sách món đang có, ô tìm khi > 8 món, đánh dấu "đã sửa"/"sẽ xóa"), `AdminPage.tsx` (hiện món xóa/đổi tên), `api.ts`, `contribute-ui.css` |
 | Test | `tests/test_contribution.py`: `test_edit_and_delete_existing_dish`, `test_edit_delete_rejects_foreign_or_empty` — 29/29 pass; `tsc --noEmit` sạch |
+
+---
+
+## Bổ sung 11/12/2026 — Khoảng giá chỉ tính món chính
+
+- **DB** (tự thêm lúc backend khởi động): `dishes.dish_role` (`main|side|drink|topping`), `dishes.role_source` (`user|ai|rule`), `places.extra_price_min/extra_price_max`.
+- **`services/dish_roles.py`** (mới): luật từ khóa `guess_role`, `split_price_ranges`, `recompute_place_prices`, Gemini phân loại cả menu 1 lần gọi (`classify_place_ai`), chạy nền `classify_place_background` và backfill lúc khởi động (`backfill_loop`, dùng chung bộ giới hạn quota `ingredient_quota`).
+- **`menu_scan.py`**: prompt yêu cầu thêm `role` cho từng món; thiếu thì đoán theo luật.
+- **`app.py`**: `price_min/price_max` = min/max **món chính**; món phụ / nước / topping vào `extra_price_*`. Áp dụng cho thêm quán, bổ sung menu, admin duyệt/hoàn tác menu. `DishIn.role`; menu trả về `role` + `category` = nhãn vai trò, sắp món chính lên đầu. Danh sách quán + quán đã lưu trả thêm `extra_price_*`.
+- **`services/ranking.py`**: lọc theo ngân sách khi không hỏi món cụ thể chỉ xét món chính (ly trà đá 3k không làm quán cơm "vừa túi tiền").
+- **Frontend**: ô "Loại" (Món chính / Món phụ / Nước uống / Topping) trong `MenuEditor`; `PlaceDetail` + panel thông tin quán hiện "Món phụ / nước" riêng.
+- Bản sao file trước khi sửa: `_backup_mon_chinh/`.
