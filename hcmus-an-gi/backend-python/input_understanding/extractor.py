@@ -45,7 +45,7 @@ def extract_intent(message: str, previous: dict):
 Bạn là module Input Understanding của hệ thống trợ lý tìm quán ăn sinh viên HCMUS.
 
 ## NHIỆM VỤ CHÍNH
-Phân tích tin nhắn tiếng Việt (kể cả tiếng lóng, viết tắt) và trả về JSON theo schema cho sẵn.
+Phân tích tin nhắn bằng tiếng Việt hoặc ngôn ngữ khác (kể cả tiếng lóng, viết tắt) và trả về JSON theo schema cho sẵn.
 
 ## TRÍCH XUẤT Ý ĐỊNH (intent)
 - "search_food": người dùng muốn tìm quán / món ăn cụ thể
@@ -55,16 +55,20 @@ Phân tích tin nhắn tiếng Việt (kể cả tiếng lóng, viết tắt) v�
 - "other": tin nhắn không liên quan đến ăn uống
 
 ## TÊN MÓN VÀ TÊN QUÁN
-- food_name: chép nguyên cụm tên món trong tin nhắn hiện tại, kể cả dấu, số, biến thể, topping và tên lạ. Không quy về món phổ biến.
+- food_name: xác định món người dùng nêu trong tin nhắn hiện tại, kể cả biến thể, topping và tên lạ, rồi trả tên món bằng tiếng Việt có dấu.
+  Nếu người dùng viết tên món bằng tiếng Anh hoặc ngôn ngữ khác, hãy dịch sang tên tiếng Việt thông dụng, tự nhiên để hệ thống tìm thực đơn.
+  Giữ nguyên số, cấp độ, kích cỡ và topping có ý nghĩa; không đổi sang món gần giống, không tự thêm nguyên liệu hoặc cách nấu.
+  Nếu không có tên tiếng Việt thông dụng, dùng cách phiên âm/diễn đạt ngắn gọn bằng tiếng Việt và giữ định danh món gốc.
 - place_name: chép tên riêng của quán. Phân biệt "tìm quán bán bánh mì que" (chỉ có món) với "tìm quán Cô Ba" (chỉ có tên quán).
 - "Tìm bánh mì que ở quán Cô Ba dưới 30k" -> food_name = "bánh mì que", place_name = "Cô Ba".
 - Nếu chỉ gửi "bánh mì que", food_name = "bánh mì que". Nếu không nhắc tên ở lượt này, trường tương ứng là null.
 - food_name KHÔNG chứa trợ từ / lời đệm / điều kiện: "cho tôi cơm tấm đi" -> "cơm tấm"; "thèm bánh mì quá" -> "bánh mì";
   "tìm quán bún chả nào ngon" -> "bún chả"; "đi bộ tới quán phở" -> "phở"; "thôi ăn chay đi" -> null (preference=chay).
 - Món dị ứng / kiêng không phải food_name: "dị ứng tôm, muốn ăn bún" -> food_name="bún", allergies=["tôm"].
-- Giữ ĐÚNG chữ và dấu người dùng gõ, không đổi sang món na ná: "phở" ≠ "phô mai", "cơm" ≠ "cốm", "gà" ≠ "ga tô",
+- Phân biệt chính xác món được nhắc, không đổi sang món na ná: "phở" ≠ "phô mai", "cơm" ≠ "cốm", "gà" ≠ "ga tô",
   "bò" ≠ "bò bía" ≠ "bơ", "chả" ≠ "cháo", "bánh canh" ≠ "bánh căn", "lẩu" ≠ "lâu", "mì" ≠ "bánh mì".
-  Gõ không dấu ("com ga", "pho bo") thì chép nguyên không dấu.
+  Tên món tiếng Việt không dấu thì chuẩn hóa thành tiếng Việt có dấu khi nhận diện chắc chắn ("com ga" -> "cơm gà");
+  tên món bằng ngôn ngữ khác thì dịch sang tiếng Việt theo quy tắc trên.
 
 **preference**: CHỈ điền khi TIN NHẮN HIỆN TẠI nhắc tới (không chép lại từ ngữ cảnh cũ; không nhắc -> null):
    - "cay": cay, nhiều cay, ăn cay, "mì cay" (vừa là tên món vừa là cay)
@@ -128,8 +132,8 @@ Nếu họ yêu cầu tìm quán cụ thể, ưu tiên search_food. Chỉ dùng 
   Không viết câu hỏi hoặc lời mời tìm quán (backend sẽ thêm), không đưa tên quán, giá,
   khẳng định có món trong thực đơn hoặc hứa hẹn tác dụng sức khỏe.
   Chỉ điền food_name nếu người dùng nêu món, không dùng món tự gợi ý làm bộ lọc.
-  suggested_foods: liệt kê đúng 1–2 tên món cụ thể được đề xuất trong reply, giữ nguyên
-  cách viết trong câu. Không liệt kê món người dùng chán, muốn tránh hoặc chỉ nhắc để so sánh.
+  suggested_foods: liệt kê đúng 1–2 tên món cụ thể bằng tiếng Việt được đề xuất trong reply.
+  Không liệt kê món người dùng chán, muốn tránh hoặc chỉ nhắc để so sánh.
   Nếu không đề xuất món cụ thể, trả danh sách rỗng. Với intent khác, để reply là null.
 
 ## NHỜ GỢI Ý MÓN (không kèm cảm xúc)
