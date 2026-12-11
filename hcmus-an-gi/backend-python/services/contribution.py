@@ -159,6 +159,9 @@ def find_duplicates(rows: list[dict], name: str, lat: Optional[float], lng: Opti
     - Cách nhau <= near_m mét -> nghi trùng (có thể là cùng quán đặt tên khác).
     - Tên này chứa tên kia (đủ đặc trưng) và cách nhau < 300 m -> nghi trùng ("Cô Năm" / "Cơm tấm Cô Năm").
     """
+    # lat/lng lấy thẳng từ DB là Decimal -> đổi sang float (float - Decimal báo TypeError)
+    lat = float(lat) if lat is not None else None
+    lng = float(lng) if lng is not None else None
     target = norm_name(name)
     target_words = set(target.split()) - _GENERIC
     out = []
