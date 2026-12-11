@@ -6,7 +6,7 @@ import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
-import { apiEnabled, avatarSrc, fetchGoogleReviews, fetchMyReview, type MyReview, resetPlaceImageApi, softDeleteOne, submitPlacePhoto, uploadPlaceImage } from "../lib/api";
+import { apiEnabled, avatarSrc, fetchGoogleReviews, fetchMyReviews, type MyReviews, resetPlaceImageApi, softDeleteOne, submitPlacePhoto, uploadPlaceImage } from "../lib/api";
 import { shrinkImage } from "../lib/image";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
@@ -510,107 +510,101 @@ function QuickReviewBox({
   const [text, setText] = useState("");
   const [lastFlag, setLastFlag] = useState<"clean" | "spam" | "toxic" | null>(null);
   const [busy, setBusy] = useState(false);
-  // đánh giá cũ của chính mình: có rồi thì hiện ra + nút "Sửa đánh giá" thay vì form trống
-  const [mine, setMine] = useState<MyReview | null>(null);
-  const [editing, setEditing] = useState(false);
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // các đánh giá của chính mình ở quán này: tối đa `limit` lượt (mặc định 5)
+  const [mine, setMine] = useState<MyReviews | null>(null);
 
   useEffect(() => {
     if (!apiEnabled()) return;
     let alive = true;
-    fetchMyReview(placeId).then((r) => { if (alive) setMine(r); }).catch(() => {});
+    setMine(null);
+    fetchMyReviews(placeId).then((r) => { if (alive) setMine(r); }).catch(() => {});
     return () => { alive = false; };
   }, [placeId]);
 
-  function startEdit() {
-    if (!mine) return;
-    // giữ nguyên nội dung cũ để người dùng viết thêm, không bắt gõ lại từ đầu
-    setStars(mine.rating);
-    setText(mine.body);
-    setLastFlag(null);
-    setEditing(true);
-    requestAnimationFrame(() => {
-      const el = textRef.current;
-      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-    });
-  }
-
-  if (mine && !editing) {
-    return (
-      <div className="hx-my-review">
-        <p className="hx-my-review-head">
-          <strong>Đánh giá của bạn</strong> · <StarRow value={mine.rating} /> <ModerationBadge status={mine.moderation_status} />
-        </p>
-        <p className="hx-my-review-body">{mine.body}</p>
-        <div className="hx-my-review-actions">
-          <button type="button" className="hx-switch" onClick={startEdit}>Sửa đánh giá</button>
-          {lastFlag && (
-            <span className="hx-muted">Đã lưu · phân loại: <ModerationBadge status={lastFlag} /></span>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const limit = mine?.limit ?? 5;
+  const used = mine?.count ?? 0;
+  const full = !!mine && used >= limit;
 
   return (
-    <form
-      style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!text.trim() || busy) return;
-        setBusy(true);
-        try {
-          const flag = await onSubmitReview(stars, text.trim());
-          setLastFlag(flag);
-          setText("");
-          setEditing(false);
-          if (apiEnabled()) setMine(await fetchMyReview(placeId).catch(() => mine));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      {editing && <p className="hx-muted" style={{ margin: 0 }}>Bạn đang sửa đánh giá cũ, có thể đổi số sao hoặc viết thêm ý.</p>}
-      <div style={{ display: "flex", gap: 6 }}>
-        {[1, 2, 3, 4, 5].map((n) => (
-          <button
-            key={n}
-            type="button"
-            className={stars === n ? "chip is-on" : "chip"}
-            onClick={() => setStars(n)}
-          >
-            {n} ★
-          </button>
-        ))}
-      </div>
-      <textarea
-        ref={textRef}
-        className="field"
-        rows={editing ? 4 : 2}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="Nhập thử feedback (clean / spam / toxic)..."
-        required
-        minLength={4}
-        maxLength={REVIEW_MAX}
-      />
-      <span className="hx-muted" style={{ alignSelf: "flex-end", fontSize: "0.8rem" }}>{text.length}/{REVIEW_MAX}</span>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Đang kiểm tra..." : editing ? "Lưu đánh giá" : "Gửi & kiểm tra feedback"}
-        </button>
-        {editing && (
-          <button type="button" className="hx-back-btn" disabled={busy}
-            onClick={() => { setEditing(false); setText(""); }}>
-            Hủy
-          </button>
-        )}
-      </div>
-      {lastFlag && (
-        <p className="hx-muted">
-          Kết quả phân loại vừa gửi: <ModerationBadge status={lastFlag} />
-        </p>
+    <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+      {mine && used > 0 && (
+        <div className="hx-my-review">
+          <p className="hx-my-review-head">
+            <strong>Đánh giá của bạn</strong> · đã gửi {used}/{limit}
+          </p>
+          {mine.reviews.map((r) => (
+            <p key={r.id} className="hx-my-review-body">
+              <StarRow value={r.rating} /> <ModerationBadge status={r.moderation_status} /> — {r.body}
+            </p>
+          ))}
+        </div>
       )}
-    </form>
+
+      {full ? (
+        <p className="hx-muted" style={{ margin: 0 }}>
+          Bạn đã gửi đủ {limit} đánh giá cho quán này.
+          {lastFlag && <> Lần gửi vừa rồi: <ModerationBadge status={lastFlag} /></>}
+        </p>
+      ) : (
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!text.trim() || busy) return;
+            setBusy(true);
+            setErr(null);
+            try {
+              const flag = await onSubmitReview(stars, text.trim());
+              setLastFlag(flag);
+              setText("");
+              if (apiEnabled()) setMine(await fetchMyReviews(placeId).catch(() => mine));
+            } catch (ex) {
+              setErr(ex instanceof Error ? ex.message : "Gửi đánh giá thất bại");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {mine && (
+            <p className="hx-muted" style={{ margin: 0 }}>
+              Bạn còn {limit - used}/{limit} lượt đánh giá cho quán này.
+            </p>
+          )}
+          <div style={{ display: "flex", gap: 6 }}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={stars === n ? "chip is-on" : "chip"}
+                onClick={() => setStars(n)}
+              >
+                {n} ★
+              </button>
+            ))}
+          </div>
+          <textarea
+            className="field"
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Nhập thử feedback (clean / spam / toxic)..."
+            required
+            minLength={4}
+            maxLength={REVIEW_MAX}
+          />
+          <span className="hx-muted" style={{ alignSelf: "flex-end", fontSize: "0.8rem" }}>{text.length}/{REVIEW_MAX}</span>
+          <button type="submit" className="btn-primary" disabled={busy} style={{ alignSelf: "flex-start" }}>
+            {busy ? "Đang kiểm tra..." : "Gửi & kiểm tra feedback"}
+          </button>
+          {err && <p className="hx-muted" style={{ color: "#b42318", margin: 0 }}>{err}</p>}
+          {lastFlag && (
+            <p className="hx-muted">
+              Kết quả phân loại vừa gửi: <ModerationBadge status={lastFlag} />
+            </p>
+          )}
+        </form>
+      )}
+    </div>
   );
 }
