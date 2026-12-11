@@ -96,6 +96,7 @@ import {
 import { ChatHome, type NavTarget } from "./components/ChatHome";
 import { PlacePage, ModerationBadge, type PlaceMode } from "./components/PlacePage";
 import { ResultsMapPanel } from "./components/ResultsMapPanel";
+import { CampusToggle } from "./components/CampusToggle";
 import { ContributeForm } from "./components/ContributeForm";
 import { AdminPage } from "./components/AdminPage";
 import type { Criterion, ListSort } from "./components/ChatExtras";
@@ -372,7 +373,13 @@ export default function App() {
     const [deleteTarget, setDeleteTarget] = useState<Collection | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [deleteErr, setDeleteErr] = useState("");
-  const [campus, setCampus] = useState<CampusId>("q5");
+  // cơ sở đang chọn (Quận 5 / Làng ĐH) — nhớ lại lựa chọn giữa các lần mở web
+  const [campus, setCampus] = useState<CampusId>(() => {
+    try { return localStorage.getItem("hcmus_campus") === "lang" ? "lang" : "q5"; } catch { return "q5"; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("hcmus_campus", campus); } catch { /* bỏ qua */ }
+  }, [campus]);
   const userLoc = useUserLocation(campus);
   const [budgetMin, setBudgetMin] = useState<number | null>(null);
   const [budget, setBudget] = useState<number | null>(null);
@@ -634,8 +641,9 @@ export default function App() {
   }, [reviews, ratingSummary]);
   const ranked = useMemo(() => {
     const tokens = normalizeText(searchText).split(/\s+/).filter(Boolean);
+    // danh bạ quán: chỉ hiện quán của cơ sở đang chọn
     const allCampuses = browsingDirectory
-      ? !directoryHistoryFilter
+      ? false
       : Boolean(chatFilter.place) && !intent.campus;
     const limitResults = browsingDirectory ? directoryHistoryFilter : true;
 
@@ -1179,7 +1187,7 @@ export default function App() {
     pendingRandom.current = false;
     setSurveyStage(null);
     setSurveyAns({ q1: "any", q2: null });
-    setCampus("q5");
+    // giữ nguyên cơ sở người dùng đã chọn
     setChatAllergies([]);
   }
     async function sendChat(text: string) {
@@ -1663,11 +1671,19 @@ export default function App() {
     const sidePanel = screen === "place" && !!active && wideScreen && placeReturn === "chat";
     // bản đồ kết quả: màn rộng, đang ở chat, đã có danh sách quán và không mở chi tiết quán
     const lastListTurn = [...turns].reverse().find((t) => t.list);
-    const mapPlaces = lastListTurn
-      ? (lastListTurn.picks
-          ? lastListTurn.picks.map((id) => chatResults.find((p) => p.id === id)).filter((p): p is (typeof chatResults)[number] => !!p)
-          : chatResults.slice(0, resultLimit ?? 15))
+    const pickPlaces = lastListTurn?.picks
+      ? lastListTurn.picks.map((id) => chatResults.find((p) => p.id === id)).filter((p): p is (typeof chatResults)[number] => !!p)
       : [];
+    // đổi cơ sở trên bản đồ: các quán gợi ý cũ thuộc cơ sở kia -> hiện kết quả của cơ sở mới
+    const mapPlaces = lastListTurn
+      ? (pickPlaces.length ? pickPlaces : chatResults.slice(0, resultLimit ?? 15))
+      : [];
+    const switchCampus = (c: CampusId) => {
+      const next = { ...intent, campus: c };
+      setCampus(c);
+      setIntent(next);
+      void rerunSearch(next, chatFilter, allAllergies);
+    };
     const canShowMap = wideScreen && screen === "chat" && mapPlaces.length > 0;
     const sideMap = canShowMap && mapOpen;
     const openPlace = (id: number, mode: PlaceMode) => {
@@ -1730,6 +1746,8 @@ export default function App() {
         {sideMap && (
           <ResultsMapPanel
             campus={campus}
+            onCampusChange={switchCampus}
+            busy={chatBusy}
             places={mapPlaces}
             hoverId={hoverId}
             onPick={(id) => openPlace(id, "detail")}
@@ -1898,7 +1916,10 @@ export default function App() {
 
               {/* Thanh thông tin số lượng & Sắp xếp */}
               <div className="ds-sort-bar">
-                <span className="muted">{ranked.length} quán</span>
+                <div className="ds-sort-left">
+                  <CampusToggle value={campus} onChange={setCampus} />
+                  <span className="muted">{ranked.length} quán</span>
+                </div>
                 <select
                   className="field select"
                   value={sortBy}
