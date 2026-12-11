@@ -186,9 +186,11 @@ export type MyReview = {
   moderation_status: "clean" | "spam" | "toxic"; created_at: string | null;
 };
 
-/** Đánh giá của chính mình ở quán này (null = chưa đánh giá). */
-export const fetchMyReview = (placeId: number) =>
-  req<MyReview | null>(`/reviews/mine?place_id=${placeId}`);
+export type MyReviews = { count: number; limit: number; reviews: MyReview[] };
+
+/** Các đánh giá của chính mình ở quán này (mới nhất trước) + giới hạn số lượt. */
+export const fetchMyReviews = (placeId: number) =>
+  req<MyReviews>(`/reviews/mine?place_id=${placeId}`);
 
 export async function fetchSaves() {
   return req<number[]>("/saves");
