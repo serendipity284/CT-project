@@ -13,7 +13,6 @@ import pytest
 from input_understanding.food import slugify_food, extract_search_keywords, fallback_extract_food
 from input_understanding.schemas import ExtractedIntent, EmotionInfo
 from input_understanding.context import merge_context
-from input_understanding.validator import validate_intent
 
 
 # ---------------------------------------------------------------------------

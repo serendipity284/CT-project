@@ -376,8 +376,3 @@ def origin_distances(conn, campus: str, lat: float, lng: float, places: Iterable
             _origin_cache.clear()
         _origin_cache[key] = (time.time(), res)
     return res
-
-
-def nearest_gate_for(conn, campus: str, place: dict) -> Optional[dict]:
-    d = campus_distances(conn, campus, [place]).get(int(place["id"]))
-    return gate_by_id(d["gate"]) if d else None

@@ -23,10 +23,6 @@ export function addViewed(userKey: string, p: { id: number; name: string; cuisin
   return next;
 }
 
-export function clearViewed(userKey: string) {
-  try { localStorage.removeItem(KEY(userKey)); } catch { /* bỏ qua */ }
-}
-
 /** Quán khác nhau xem gần nhất (mới nhất trước). */
 export function recentPlaces(list: ViewedPlace[], n = 5): ViewedPlace[] {
   const seen = new Set<number>();

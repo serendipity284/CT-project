@@ -1,12 +1,12 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, Check, Pencil, X } from "lucide-react";
 import { CampusMap } from "./CampusMap";
 import { CAMPUSES, gateById, walkMinutes, type CampusId } from "../lib/campuses";
 import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
-import { apiEnabled, avatarSrc, fetchGoogleReviews, fetchMyReviews, type MyReviews, resetPlaceImageApi, softDeleteOne, submitPlacePhoto, uploadPlaceImage } from "../lib/api";
+import { apiEnabled, avatarSrc, fetchMyReviews, type MyReviews, renamePlaceAdmin, resetPlaceImageApi, softDeleteOne, submitPlacePhoto, uploadPlaceImage } from "../lib/api";
 import { shrinkImage } from "../lib/image";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
@@ -95,6 +95,8 @@ type Props = {
 isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
   /** admin vừa đổi / bỏ ảnh quán -> App cập nhật danh sách (url null = về icon mặc định) */
   onImageChange?: (placeId: number, url: string | null) => void;
+  /** admin vừa đổi tên quán -> App cập nhật danh sách */
+  onNameChange?: (placeId: number, name: string) => void;
 };
 
 /** Ảnh quán ở đầu trang chi tiết. Admin đổi ảnh trực tiếp; người dùng gửi ảnh -> chờ admin duyệt. */
@@ -189,12 +191,69 @@ function PlacePhoto({ placeId, name, url, canEdit, canSubmit, loggedIn, onNeedLo
     );
 }
 
-type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
-
 /** "2026-12-01" -> "01/12/2026" */
 function formatDate(iso: string): string {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+/** Tên quán ở thanh trên. Admin bấm ✏️ để sửa tại chỗ (Enter lưu, Esc hủy). */
+function PlaceTitle({ placeId, name, canEdit, onChange }: {
+    placeId: number; name: string; canEdit: boolean; onChange?: (placeId: number, name: string) => void;
+}) {
+    const [editing, setEditing] = useState(false);
+    const [value, setValue] = useState(name);
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState("");
+    useEffect(() => { setEditing(false); setValue(name); setMsg(""); }, [placeId, name]);
+
+    async function save() {
+        const v = value.replace(/\s+/g, " ").trim();
+        if (v.length < 2) { setMsg("Tên quán cần ít nhất 2 ký tự"); return; }
+        if (v === name) { setEditing(false); return; }
+        setBusy(true);
+        setMsg("");
+        try {
+            const res = await renamePlaceAdmin(placeId, v);
+            onChange?.(placeId, res.name);
+            setEditing(false);
+            setMsg(res.warning ? `Đã đổi tên. Lưu ý: ${res.warning}` : "");
+        } catch (e) {
+            setMsg(e instanceof Error ? e.message : "Không đổi được tên");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    if (!editing) {
+        return (
+            <div className="hx-page-title-wrap">
+                <h2 className="hx-page-title">
+                    {name}
+                    {canEdit && (
+                        <button type="button" className="hx-title-edit" title="Sửa tên quán (admin)"
+                            aria-label="Sửa tên quán" onClick={() => { setValue(name); setEditing(true); setMsg(""); }}>
+                            <Pencil size={15} />
+                        </button>
+                    )}
+                </h2>
+                {msg && <span className="hx-title-msg">{msg}</span>}
+            </div>
+        );
+    }
+    return (
+        <div className="hx-page-title-wrap">
+            <form className="hx-title-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+                <input className="field" autoFocus maxLength={180} value={value} disabled={busy}
+                    aria-label="Tên quán mới" onChange={(e) => setValue(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setEditing(false); setMsg(""); } }} />
+                <button type="submit" className="hx-title-edit" disabled={busy} title="Lưu tên"><Check size={16} /></button>
+                <button type="button" className="hx-title-edit" disabled={busy} title="Hủy"
+                    onClick={() => { setEditing(false); setMsg(""); }}><X size={16} /></button>
+            </form>
+            {msg && <span className="hx-title-msg error">{msg}</span>}
+        </div>
+    );
 }
 
 /** Admin: ẩn (xóa mềm) quán ngay tại trang quán. Khôi phục được ở trang Duyệt → Xóa quán. */
@@ -395,7 +454,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded, onDeleted, onImageChange
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded, onDeleted, onImageChange, onNameChange
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -425,7 +484,7 @@ export function PlacePage({
                   <button type="button" className="hx-back-btn" onClick={onBack} title={panel ? "Đóng (Esc)" : undefined}>
                       {panel ? <><X size={18} /> Đóng</> : <><ArrowLeft size={18} /> Quay lại</>}
                   </button>
-                  <h2 className="hx-page-title">{place.name}</h2>
+                  <PlaceTitle placeId={place.id} name={place.name} canEdit={apiEnabled() && isAdmin} onChange={onNameChange} />
 
                   <button
                       type="button"

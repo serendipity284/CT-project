@@ -42,9 +42,6 @@ export const CAMPUSES: Record<
   },
 };
 
-export const BUDGET_PRESETS = [30000, 50000, 80000, 120000];
-export const RADIUS_PRESETS = [300, 500, 1000, 2000];
-
 /** Khoảng cách đường chim bay (mét). */
 export function haversine(aLat: number, aLng: number, bLat: number, bLng: number) {
   const R = 6371000;

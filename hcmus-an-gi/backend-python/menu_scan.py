@@ -171,8 +171,3 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
         "notes": notes,
         "raw_notes": "\n".join(notes) or None,
     }
-
-
-def scan_menu_image(image_bytes: bytes, mime: str = "image/jpeg") -> dict[str, Any]:
-    """Giu ham cu cho code goi mot anh."""
-    return scan_menu_images([(image_bytes, mime)])
