@@ -637,20 +637,42 @@ export const deleteCollectionApi = (collectionId: number) =>
 
 //admin truyen comment vao web
 
-export type ReviewSource = "google_maps" | "facebook" | "tiktok" | "foody" | "other";
+export type ReviewSource =
+    | "google_maps" | "facebook" | "tiktok" | "foody"
+    | "grabfood" | "shopeefood" | "befood" | "threads" | "instagram" | "youtube" | "lemon8"
+    | "other";
 export type CuratedReview = {
-    id: number; source: ReviewSource; author_name: string; rating: number | null;
+    id: number; source: ReviewSource; source_name?: string | null; author_name: string; rating: number | null;
     body: string; source_url: string | null; reviewed_at: string | null;
 };
 export const SOURCE_LABEL: Record<ReviewSource, string> = {
-    google_maps: "Google Maps", facebook: "Facebook", tiktok: "TikTok", foody: "Foody", other: "Khác",
+    google_maps: "Google Maps", facebook: "Facebook", tiktok: "TikTok", foody: "Foody",
+    grabfood: "GrabFood", shopeefood: "ShopeeFood", befood: "beFood",
+    threads: "Threads", instagram: "Instagram", youtube: "YouTube", lemon8: "Lemon8",
+    other: "Khác",
 };
+/** Nguồn hiện thẳng trên form; phần còn lại nằm trong popup "Khác…" */
+export const MAIN_SOURCES: ReviewSource[] = ["google_maps", "facebook", "tiktok", "foody"];
+/** Nguồn phụ trong popup, chia nhóm cho dễ chọn */
+export const EXTRA_SOURCE_GROUPS: { title: string; items: ReviewSource[] }[] = [
+    { title: "Ứng dụng giao đồ ăn", items: ["grabfood", "shopeefood", "befood"] },
+    { title: "Mạng xã hội", items: ["threads", "instagram", "youtube", "lemon8"] },
+];
+/** Màu nhận diện cho chip nguồn */
+export const SOURCE_COLOR: Partial<Record<ReviewSource, string>> = {
+    google_maps: "#1a73e8", facebook: "#1877f2", tiktok: "#111111", foody: "#e4002b",
+    grabfood: "#00b14f", shopeefood: "#ee4d2d", befood: "#f5a800",
+    threads: "#000000", instagram: "#d62976", youtube: "#ff0000", lemon8: "#c9a800",
+};
+/** Nhãn hiển thị: nguồn "Khác" có tên tự nhập thì dùng tên đó */
+export const sourceLabel = (r: { source: ReviewSource; source_name?: string | null }) =>
+    r.source === "other" && r.source_name ? r.source_name : (SOURCE_LABEL[r.source] ?? "Khác");
 
 export const fetchCuratedReviews = (placeId: number) =>
     req<CuratedReview[]>(`/places/${placeId}/curated-reviews`);
 
 export const addCuratedReview = (b: {
-    place_id: number; source: ReviewSource; author_name?: string;
+    place_id: number; source: ReviewSource; source_name?: string; author_name?: string;
     rating?: number | null; body: string; source_url?: string;
     /** ngày người đó viết đánh giá ở nguồn gốc (YYYY-MM-DD) */
     reviewed_at?: string;

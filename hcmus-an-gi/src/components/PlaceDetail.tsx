@@ -73,7 +73,7 @@ export function PlaceDetail({ place, campus, rating, reviews, onOpenBigMap }: Pr
           <dt>Đánh giá</dt>
           <dd>{rating ? `${rating.avg.toFixed(1)}/5 · ${rating.count} lượt` : "Chưa có"}</dd>
           {reviews.slice(0, 2).map((r) => (
-            <dd key={r.id} className="hx-review"><strong>{r.authorName}</strong> · {r.rating}/5 — {r.body}</dd>
+            <dd key={r.id} className="hx-review"><strong>{r.authorName}</strong> · {r.rating}/5 — <span className="hx-review-body">{r.body}</span></dd>
           ))}
         </dl>
       )}
