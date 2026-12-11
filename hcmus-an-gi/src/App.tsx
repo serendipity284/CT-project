@@ -19,7 +19,7 @@ import { fetchWalkingRoute } from "./lib/routing";
 import { fetchWalkDistances, type WalkInfo } from "./lib/walking";
 import { useUserLocation } from "./lib/useUserLocation";
 import { ProfilePage } from "./components/ProfilePage";
-import { avatarSrc, fetchAdminQueue, fetchMe, searchHeanaPlaces } from "./lib/api";
+import { adminQueueTotal, avatarSrc, fetchAdminQueue, fetchMe, searchHeanaPlaces } from "./lib/api";
 import { Loader2 } from "lucide-react";
 import { updateNameApi, fetchCollections, createCollectionApi, toggleInCollectionApi, deleteCollectionApi, type Collection } from "./lib/api";
 import { comparePrice, comparePreference } from "./lib/sort-places";
@@ -339,7 +339,7 @@ export default function App() {
   useEffect(() => {
     if (!isAdmin) { setAdminCount(0); return; }
     fetchAdminQueue()
-      .then((q) => setAdminCount(q.counts.places + q.counts.reports + q.counts.reviews + q.counts.menus))
+      .then((q) => setAdminCount(adminQueueTotal(q)))
       .catch(() => {});
   }, [isAdmin]);
     useEffect(() => {

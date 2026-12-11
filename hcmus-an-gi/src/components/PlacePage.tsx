@@ -6,7 +6,7 @@ import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
-import { apiEnabled, avatarSrc, fetchGoogleReviews, resetPlaceImageApi, softDeleteOne, uploadPlaceImage } from "../lib/api";
+import { apiEnabled, avatarSrc, fetchGoogleReviews, fetchMyReview, type MyReview, resetPlaceImageApi, softDeleteOne, submitPlacePhoto, uploadPlaceImage } from "../lib/api";
 import { shrinkImage } from "../lib/image";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
@@ -87,9 +87,11 @@ isAdmin: boolean; // user hiện tại có phải admin không (để hiển th�
   onImageChange?: (placeId: number, url: string | null) => void;
 };
 
-/** Ảnh quán ở đầu trang chi tiết. Admin đổi được ảnh hoặc quay về icon mặc định. */
-function PlacePhoto({ placeId, name, url, canEdit, onChange }: {
+/** Ảnh quán ở đầu trang chi tiết. Admin đổi ảnh trực tiếp; người dùng gửi ảnh -> chờ admin duyệt. */
+function PlacePhoto({ placeId, name, url, canEdit, canSubmit, loggedIn, onNeedLogin, onChange }: {
     placeId: number; name: string; url?: string | null; canEdit: boolean;
+    /** người dùng thường được gửi ảnh chờ duyệt (cần backend) */
+    canSubmit: boolean; loggedIn: boolean; onNeedLogin: () => void;
     onChange?: (placeId: number, url: string | null) => void;
 }) {
     const fileRef = useRef<HTMLInputElement>(null);
@@ -103,7 +105,15 @@ function PlacePhoto({ placeId, name, url, canEdit, onChange }: {
         setBusy(true);
         setMsg("");
         try {
-            const res = await uploadPlaceImage(placeId, await shrinkImage(file, 1200));
+            const small = await shrinkImage(file, 1200);
+            if (!canEdit) {
+                const res = await submitPlacePhoto(placeId, small);
+                setMsg(res.replaced
+                    ? "Đã thay ảnh bạn gửi trước đó, vẫn đang chờ admin duyệt."
+                    : "Đã gửi ảnh, ảnh sẽ hiện sau khi admin duyệt. Cảm ơn bạn!");
+                return;
+            }
+            const res = await uploadPlaceImage(placeId, small);
             onChange?.(placeId, res.image_url);
             setMsg("Đã cập nhật ảnh quán.");
         } catch (e) {
@@ -129,7 +139,7 @@ function PlacePhoto({ placeId, name, url, canEdit, onChange }: {
 
     const src = avatarSrc(url);
     const hasPhoto = Boolean(src) && !bad;
-    if (!hasPhoto && !canEdit) return null; // user thường: quán chưa có ảnh thì không chiếm chỗ
+    if (!hasPhoto && !canEdit && !canSubmit) return null;
 
     return (
         <div className="hx-place-photo">
@@ -137,6 +147,18 @@ function PlacePhoto({ placeId, name, url, canEdit, onChange }: {
                 <img src={src!} alt={name} onError={() => setBad(true)} />
             ) : (
                 <div className="hx-place-photo-empty" aria-hidden="true">🍜</div>
+            )}
+            {!canEdit && canSubmit && (
+                <div className="hx-place-photo-actions">
+                    <input ref={fileRef} type="file" accept="image/*" hidden
+                        onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+                    <button type="button" className="hx-back-btn" disabled={busy}
+                        onClick={() => (loggedIn ? fileRef.current?.click() : onNeedLogin())}>
+                        {busy ? "Đang gửi…" : hasPhoto ? "Gửi ảnh khác cho quán" : "Gửi ảnh quán"}
+                    </button>
+                    {msg ? <span className="hx-muted">{msg}</span>
+                        : <span className="hx-muted">Ảnh sẽ được admin duyệt trước khi hiện.</span>}
+                </div>
             )}
             {canEdit && (
                 <div className="hx-place-photo-actions">
@@ -341,7 +363,8 @@ export function PlacePage({
         {mode === "detail" ? (
           <div className="hx-page-body">
             <PlacePhoto placeId={place.id} name={place.name} url={place.image_url}
-              canEdit={apiEnabled() && isAdmin} onChange={onImageChange} />
+              canEdit={apiEnabled() && isAdmin} canSubmit={apiEnabled()} loggedIn={canSave}
+              onNeedLogin={onNeedLogin} onChange={onImageChange} />
             <p className="hx-page-sub">
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
               <span>
@@ -370,7 +393,7 @@ export function PlacePage({
               </p>
             ))}
             {onSubmitReview && (
-              <QuickReviewBox onSubmitReview={onSubmitReview} />
+              <QuickReviewBox key={`rv-${place.id}`} placeId={place.id} onSubmitReview={onSubmitReview} />
             )}
                       <CuratedReviews placeId={place.id} isAdmin={isAdmin} />
           </div>
@@ -474,15 +497,60 @@ export function ModerationBadge({ status }: { status?: "clean" | "spam" | "toxic
   );
 }
 
+const REVIEW_MAX = 500;
+
 function QuickReviewBox({
+  placeId,
   onSubmitReview,
 }: {
+  placeId: number;
   onSubmitReview: (rating: number, body: string) => Promise<"clean" | "spam" | "toxic" | null>;
 }) {
   const [stars, setStars] = useState(5);
   const [text, setText] = useState("");
   const [lastFlag, setLastFlag] = useState<"clean" | "spam" | "toxic" | null>(null);
   const [busy, setBusy] = useState(false);
+  // đánh giá cũ của chính mình: có rồi thì hiện ra + nút "Sửa đánh giá" thay vì form trống
+  const [mine, setMine] = useState<MyReview | null>(null);
+  const [editing, setEditing] = useState(false);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!apiEnabled()) return;
+    let alive = true;
+    fetchMyReview(placeId).then((r) => { if (alive) setMine(r); }).catch(() => {});
+    return () => { alive = false; };
+  }, [placeId]);
+
+  function startEdit() {
+    if (!mine) return;
+    // giữ nguyên nội dung cũ để người dùng viết thêm, không bắt gõ lại từ đầu
+    setStars(mine.rating);
+    setText(mine.body);
+    setLastFlag(null);
+    setEditing(true);
+    requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    });
+  }
+
+  if (mine && !editing) {
+    return (
+      <div className="hx-my-review">
+        <p className="hx-my-review-head">
+          <strong>Đánh giá của bạn</strong> · <StarRow value={mine.rating} /> <ModerationBadge status={mine.moderation_status} />
+        </p>
+        <p className="hx-my-review-body">{mine.body}</p>
+        <div className="hx-my-review-actions">
+          <button type="button" className="hx-switch" onClick={startEdit}>Sửa đánh giá</button>
+          {lastFlag && (
+            <span className="hx-muted">Đã lưu · phân loại: <ModerationBadge status={lastFlag} /></span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -495,11 +563,14 @@ function QuickReviewBox({
           const flag = await onSubmitReview(stars, text.trim());
           setLastFlag(flag);
           setText("");
+          setEditing(false);
+          if (apiEnabled()) setMine(await fetchMyReview(placeId).catch(() => mine));
         } finally {
           setBusy(false);
         }
       }}
     >
+      {editing && <p className="hx-muted" style={{ margin: 0 }}>Bạn đang sửa đánh giá cũ, có thể đổi số sao hoặc viết thêm ý.</p>}
       <div style={{ display: "flex", gap: 6 }}>
         {[1, 2, 3, 4, 5].map((n) => (
           <button
@@ -512,17 +583,29 @@ function QuickReviewBox({
           </button>
         ))}
       </div>
-      <input
+      <textarea
+        ref={textRef}
         className="field"
+        rows={editing ? 4 : 2}
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Nhập thử feedback (clean / spam / toxic)..."
         required
         minLength={4}
+        maxLength={REVIEW_MAX}
       />
-      <button type="submit" className="btn-primary" disabled={busy}>
-        {busy ? "Đang kiểm tra..." : "Gửi & kiểm tra feedback"}
-      </button>
+      <span className="hx-muted" style={{ alignSelf: "flex-end", fontSize: "0.8rem" }}>{text.length}/{REVIEW_MAX}</span>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? "Đang kiểm tra..." : editing ? "Lưu đánh giá" : "Gửi & kiểm tra feedback"}
+        </button>
+        {editing && (
+          <button type="button" className="hx-back-btn" disabled={busy}
+            onClick={() => { setEditing(false); setText(""); }}>
+            Hủy
+          </button>
+        )}
+      </div>
       {lastFlag && (
         <p className="hx-muted">
           Kết quả phân loại vừa gửi: <ModerationBadge status={lastFlag} />

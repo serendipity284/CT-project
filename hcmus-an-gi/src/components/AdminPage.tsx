@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   adminDeleteReview,
+  adminQueueTotal,
+  approvePhotoSubmission,
   approvePlace,
+  avatarSrc,
+  rejectPhotoSubmission,
+  type AdminPhotoSubmission,
   fetchAdminQueue,
   rejectPlace,
   resolveReport,
@@ -18,13 +23,14 @@ import { parseThousand, toThousand, vndShort } from "../lib/contrib-format";
 import { mapsPinUrl } from "../lib/maps";
 import { AdminDeletePlaces } from "./AdminDeletePlaces";
 
-type QueueTab = "places" | "reports" | "reviews" | "menus";
+type QueueTab = "places" | "reports" | "reviews" | "menus" | "photos";
 type Tab = QueueTab | "delete";
 const TABS: { key: Tab; label: string }[] = [
   { key: "places", label: "Quán mới" },
   { key: "reports", label: "Báo sai" },
   { key: "reviews", label: "Review gắn cờ" },
   { key: "menus", label: "Bổ sung menu" },
+  { key: "photos", label: "Ảnh quán" },
   { key: "delete", label: "🗑 Xóa quán" },
 ];
 const REJECT_REASONS = ["Quán không có thật / đã đóng cửa", "Trùng quán đã có", "Thông tin sai hoặc thiếu", "Nội dung spam"];
@@ -68,14 +74,14 @@ export function AdminPage({ onOpenPlace, onChanged, onCount }: {
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (q) onCount?.(q.counts.places + q.counts.reports + q.counts.reviews + q.counts.menus);
+    if (q) onCount?.(adminQueueTotal(q));
   }, [q, onCount]);
 
   /** bỏ 1 mục khỏi danh sách sau khi xử lý xong */
   function drop<K extends QueueTab>(key: K, id: number) {
     setQ((prev) => {
       if (!prev) return prev;
-      const list = (prev[key] as { id: number }[]).filter((x) => x.id !== id);
+      const list = ((prev[key] ?? []) as { id: number }[]).filter((x) => x.id !== id);
       return { ...prev, [key]: list, counts: { ...prev.counts, [key]: list.length } };
     });
   }
@@ -93,7 +99,7 @@ export function AdminPage({ onOpenPlace, onChanged, onCount }: {
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key}
             className={tab === t.key ? "is-on" : ""} onClick={() => setTab(t.key)}>
             {t.label}
-            {q && t.key !== "delete" && q.counts[t.key] > 0 && <span className="adm-badge">{q.counts[t.key]}</span>}
+            {q && t.key !== "delete" && (q.counts[t.key] ?? 0) > 0 && <span className="adm-badge">{q.counts[t.key]}</span>}
           </button>
         ))}
       </div>
@@ -123,6 +129,12 @@ export function AdminPage({ onOpenPlace, onChanged, onCount }: {
           <MenuChangeCard key={m.id} m={m} onOpenPlace={onOpenPlace}
             onDone={() => { drop("menus", m.id); onChanged(); }} />
         )) : <Empty text="Không có lần bổ sung menu nào chờ xem." />
+      )}
+      {q && tab === "photos" && (
+        q.photos?.length ? q.photos.map((ph) => (
+          <PhotoSubmissionCard key={ph.id} ph={ph} onOpenPlace={onOpenPlace}
+            onDone={(approved) => { drop("photos", ph.id); if (approved) onChanged(); }} />
+        )) : <Empty text="Không có ảnh quán nào chờ duyệt." />
       )}
     </div>
   );
@@ -412,6 +424,77 @@ function MenuChangeCard({ m, onDone, onOpenPlace }: { m: AdminMenuChange; onDone
         <button type="button" className="chip" disabled={busy} onClick={() => onOpenPlace(m.place_id)}>Mở quán</button>
         <ConfirmButton label="↶ Hoàn tác" ask="Xóa món vừa thêm, trả lại tên / giá cũ và hiện lại món bị xóa?" danger disabled={busy}
           onConfirm={() => void run("revert")} />
+      </footer>
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------ ảnh quán
+const PHOTO_REJECT_REASONS = ["Không phải ảnh quán này", "Ảnh mờ / tối / khó nhìn", "Nội dung không phù hợp"];
+
+function PhotoSubmissionCard({ ph, onDone, onOpenPlace }: {
+  ph: AdminPhotoSubmission; onDone: (approved: boolean) => void; onOpenPlace: (id: number) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const current = avatarSrc(ph.current_image_url);
+
+  async function run(approved: boolean) {
+    setBusy(true); setErr("");
+    try {
+      if (approved) await approvePhotoSubmission(ph.id);
+      else await rejectPhotoSubmission(ph.id, reason.trim());
+      onDone(approved);
+    } catch (e) { setErr(e instanceof Error ? e.message : "Không xử lý được"); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <article className="adm-card">
+      <header>
+        <div><strong className="adm-title">{ph.place_name}</strong></div>
+        <span className="muted">{ph.author ?? "Ẩn danh"} · {ago(ph.created_at)}</span>
+      </header>
+      <div className="adm-photo-compare">
+        <figure>
+          <figcaption className="muted">Ảnh hiện tại</figcaption>
+          {current ? <img src={current} alt={`Ảnh hiện tại của ${ph.place_name}`} /> : <div className="adm-photo-empty">🍜</div>}
+        </figure>
+        <figure>
+          <figcaption className="muted">Ảnh mới gửi</figcaption>
+          <a href={ph.image} target="_blank" rel="noreferrer" title="Mở ảnh lớn">
+            <img src={ph.image} alt={`Ảnh mới cho ${ph.place_name}`} />
+          </a>
+        </figure>
+      </div>
+      {rejecting && (
+        <div className="adm-reject">
+          <div className="row wrap">
+            {PHOTO_REJECT_REASONS.map((r) => (
+              <button key={r} type="button" className={reason === r ? "chip is-on" : "chip"} onClick={() => setReason(r)}>{r}</button>
+            ))}
+          </div>
+          <input className="field" value={reason} maxLength={300} placeholder="Lý do (tùy chọn)" onChange={(e) => setReason(e.target.value)} />
+        </div>
+      )}
+      {err && <p className="error">{err}</p>}
+      <footer className="row wrap">
+        {!rejecting ? (
+          <>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void run(true)}>
+              {busy ? "Đang lưu…" : "✓ Dùng ảnh này"}
+            </button>
+            <button type="button" className="chip" disabled={busy} onClick={() => onOpenPlace(ph.place_id)}>Mở quán</button>
+            <button type="button" className="chip adm-danger" disabled={busy} onClick={() => setRejecting(true)}>✕ Từ chối</button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="alley-btn" disabled={busy} onClick={() => void run(false)}>{busy ? "Đang gửi…" : "Xác nhận từ chối"}</button>
+            <button type="button" className="chip" disabled={busy} onClick={() => { setRejecting(false); setErr(""); }}>Hủy</button>
+          </>
+        )}
       </footer>
     </article>
   );

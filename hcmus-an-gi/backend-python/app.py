@@ -40,6 +40,7 @@ from pydantic import BaseModel, EmailStr, Field
 from datetime import date
 
 import io
+import base64
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
@@ -166,6 +167,18 @@ def ensure_place_photos_table():
             "data MEDIUMBLOB NOT NULL, uploaded_by VARCHAR(64) DEFAULT NULL, "
             "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
             "CONSTRAINT fk_photo_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        # ảnh người dùng gửi -> chờ admin duyệt
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS place_photo_submissions ("
+            "id INT AUTO_INCREMENT PRIMARY KEY, place_id INT NOT NULL, user_id VARCHAR(64) NOT NULL, "
+            "mime VARCHAR(40) NOT NULL DEFAULT 'image/jpeg', data MEDIUMBLOB NOT NULL, "
+            "status VARCHAR(12) NOT NULL DEFAULT 'pending', review_note VARCHAR(300) DEFAULT NULL, "
+            "reviewed_by VARCHAR(64) DEFAULT NULL, reviewed_at TIMESTAMP NULL DEFAULT NULL, "
+            "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "KEY ix_pps_status (status, created_at), KEY ix_pps_user (user_id, status), "
+            "CONSTRAINT fk_pps_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         )
         conn.commit()
@@ -1327,6 +1340,26 @@ def reviews_summary():
             "GROUP BY r.place_id"
         )
         return {str(r["place_id"]): {"avg": float(r["avg"]), "count": int(r["n"])} for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/reviews/mine")
+def my_review(place_id: int, user: dict = Depends(current_user)):
+    """Đánh giá hiện tại của chính mình ở 1 quán (null nếu chưa đánh giá) -> form hiện lại để sửa."""
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT id, place_id, rating, body, COALESCE(moderation_status, 'clean') AS moderation_status, created_at "
+            "FROM reviews WHERE place_id=%s AND user_id=%s ORDER BY id DESC LIMIT 1",
+            (place_id, user["id"]),
+        )
+        row = cur.fetchone()
+        if row:
+            row["created_at"] = _iso_or_none(row["created_at"])
+        return row
     finally:
         cur.close()
         conn.close()
@@ -2724,12 +2757,31 @@ def admin_queue(user: dict = Depends(admin_user)):
             c["updated"] = _load_json(c.pop("updated_items"), [])
             c["created_at"] = _iso_or_none(c["created_at"])
 
+        # 5) ảnh quán người dùng gửi (trả kèm ảnh dạng data URL: thẻ <img> không gửi được token admin)
+        photos: list = []
+        try:
+            cur.execute(
+                "SELECT s.id, s.place_id, s.mime, s.data, s.created_at, u.name AS author, "
+                "p.name AS place_name, p.image_url AS current_image_url "
+                "FROM place_photo_submissions s JOIN places p ON p.id = s.place_id "
+                "LEFT JOIN users u ON u.id = s.user_id "
+                "WHERE s.status='pending' ORDER BY s.created_at ASC LIMIT 30"
+            )
+            for ph in cur.fetchall():
+                ph["image"] = f"data:{ph.pop('mime')};base64," + base64.b64encode(bytes(ph.pop("data"))).decode()
+                ph["created_at"] = _iso_or_none(ph["created_at"])
+                photos.append(ph)
+        except mysql.connector.Error as exc:  # bảng chưa tạo (backend cũ) -> không làm hỏng cả trang Duyệt
+            print(f"[ADMIN PHOTOS] {exc}")
+
         return {
-            "counts": {"places": len(pending), "reports": len(reports), "reviews": len(flagged), "menus": len(changes)},
+            "counts": {"places": len(pending), "reports": len(reports), "reviews": len(flagged), "menus": len(changes),
+                       "photos": len(photos)},
             "places": pending,
             "reports": reports,
             "reviews": flagged,
             "menus": changes,
+            "photos": photos,
         }
     finally:
         cur.close()
@@ -3348,6 +3400,119 @@ async def upload_place_image(place_id: int, file: UploadFile = File(...), user: 
         cur.close()
         conn.close()
     return {"ok": True, "image_url": new_url}
+
+
+PHOTO_PENDING_MAX = 5  # mỗi tài khoản tối đa 5 ảnh đang chờ duyệt (chống spam)
+
+
+@app.post("/places/{place_id}/photo-submissions")
+async def submit_place_photo(place_id: int, file: UploadFile = File(...), user: dict = Depends(verified_user)):
+    """Người dùng gửi ảnh quán -> chờ admin duyệt. Gửi lại cho cùng quán thì thay ảnh đang chờ của mình."""
+    if not (file.content_type or "").startswith("image/"):
+        raise HTTPException(400, "Chỉ nhận file ảnh")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "File ảnh rỗng")
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(400, "Ảnh tối đa 8MB")
+    try:
+        data = await run_in_threadpool(_encode_place_photo, raw)
+    except Exception:
+        raise HTTPException(400, "Không đọc được file ảnh (jpeg/png/webp)")
+
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id FROM places WHERE id=%s AND is_active=1", (place_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Không tìm thấy quán")
+        cur.execute(
+            "SELECT id FROM place_photo_submissions WHERE place_id=%s AND user_id=%s AND status='pending' LIMIT 1",
+            (place_id, user["id"]),
+        )
+        old = cur.fetchone()
+        if old:
+            cur.execute(
+                "UPDATE place_photo_submissions SET data=%s, created_at=CURRENT_TIMESTAMP WHERE id=%s",
+                (data, old["id"]),
+            )
+        else:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM place_photo_submissions WHERE user_id=%s AND status='pending'",
+                (user["id"],),
+            )
+            if int(cur.fetchone()["n"]) >= PHOTO_PENDING_MAX and not is_admin(user):
+                raise HTTPException(429, f"Bạn đang có {PHOTO_PENDING_MAX} ảnh chờ duyệt, đợi admin xử lý rồi gửi tiếp nhé.")
+            cur.execute(
+                "INSERT INTO place_photo_submissions (place_id, user_id, data) VALUES (%s, %s, %s)",
+                (place_id, user["id"], data),
+            )
+        conn.commit()
+        return {"ok": True, "replaced": bool(old)}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/admin/photo-submissions/{sub_id}/approve")
+def admin_approve_photo(sub_id: int, user: dict = Depends(admin_user)):
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(
+            "SELECT s.place_id, s.user_id, s.mime, s.data, s.status, u.name AS author "
+            "FROM place_photo_submissions s LEFT JOIN users u ON u.id = s.user_id WHERE s.id=%s",
+            (sub_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy ảnh")
+        if row["status"] != "pending":
+            raise HTTPException(409, "Ảnh này đã được xử lý")
+        place_id = row["place_id"]
+        cur.execute(
+            "INSERT INTO place_photos (place_id, mime, data, uploaded_by) VALUES (%s, %s, %s, %s) "
+            "ON DUPLICATE KEY UPDATE mime=VALUES(mime), data=VALUES(data), uploaded_by=VALUES(uploaded_by)",
+            (place_id, row["mime"], row["data"], row["user_id"]),
+        )
+        cur.execute("UPDATE places SET image_url=%s WHERE id=%s",
+                    (f"/places/{place_id}/photo?v={int(time.time())}", place_id))
+        # đã chép sang place_photos -> bỏ dữ liệu ảnh ở hàng chờ cho nhẹ DB
+        cur.execute(
+            "UPDATE place_photo_submissions SET status='approved', data='', reviewed_by=%s, "
+            "reviewed_at=CURRENT_TIMESTAMP WHERE id=%s",
+            (user["id"], sub_id),
+        )
+        log_update(cur, place_id, "photo", "Cập nhật ảnh quán",
+                   f"Ảnh của {row['author']}" if row.get("author") else "Ảnh do người dùng gửi", user["id"])
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
+
+
+class PhotoRejectIn(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+@app.post("/admin/photo-submissions/{sub_id}/reject")
+def admin_reject_photo(sub_id: int, body: PhotoRejectIn, user: dict = Depends(admin_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "UPDATE place_photo_submissions SET status='rejected', data='', review_note=%s, reviewed_by=%s, "
+            "reviewed_at=CURRENT_TIMESTAMP WHERE id=%s AND status='pending'",
+            ((body.reason or "").strip() or None, user["id"], sub_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Không tìm thấy ảnh đang chờ")
+        conn.commit()
+        return {"ok": True}
+    finally:
+        cur.close()
+        conn.close()
 
 
 @app.delete("/places/{place_id}/image")
