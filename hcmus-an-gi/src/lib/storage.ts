@@ -90,10 +90,9 @@ export function signUp(email: string, password: string, name: string): { ok: tru
 
 export function signIn(email: string, password: string): { ok: true; user: User } | { ok: false; error: string } {
   const users = read<StoredUser[]>(K.users, []);
-  const found = users.find(
-    (u) => u.email.toLowerCase() === email.toLowerCase() && u.password === password,
-  );
-  if (!found) return { ok: false, error: "Email hoặc mật khẩu không đúng." };
+  const found = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+  if (!found) return { ok: false, error: "Chưa có tài khoản" };
+  if (found.password !== password) return { ok: false, error: "Sai tài khoản hoặc mật khẩu" };
   const pub = { id: found.id, email: found.email, name: found.name };
   setCurrentUser(pub);
   write(K.loginAt, Date.now());
@@ -215,4 +214,4 @@ export function renameUser(userId: string, name: string): User | null {
     const next = { ...cur, name };
     setCurrentUser(next);
     return next;
-}
+}

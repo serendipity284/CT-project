@@ -2261,9 +2261,12 @@ function LoginPage({
         } catch (err) {
           const code = (err as { code?: string }).code;
           const notInFirebase =
-            code === "auth/invalid-credential" || code === "auth/user-not-found";
+            code === "auth/invalid-credential" ||
+            code === "auth/user-not-found" ||
+            code === "auth/wrong-password";
           if (mode === "in" && notInFirebase) {
             // Có thể là tài khoản cũ (trước khi có Firebase): thử mật khẩu cũ trên MySQL
+            // Backend trả 404 "Chưa có tài khoản" hoặc 401 "Sai tài khoản hoặc mật khẩu"
             const legacy = await apiLogin(email, password);
             try {
               const cred = await createUserWithEmailAndPassword(fbAuth, email, password);
@@ -2277,6 +2280,9 @@ function LoginPage({
           if (code === "auth/email-already-in-use") {
             throw new Error('Email này đã có tài khoản. Hãy bấm "Đã có tài khoản? Đăng nhập".');
           }
+          if (code === "auth/invalid-email") throw new Error("Email không hợp lệ.");
+          if (code === "auth/too-many-requests")
+            throw new Error("Bạn thử sai quá nhiều lần, vui lòng đợi một lúc rồi thử lại.");
           throw err;
         }
       } else {
