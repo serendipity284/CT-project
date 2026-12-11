@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { CampusMap } from "./CampusMap";
 import { CAMPUSES, gateById, walkMinutes, type CampusId } from "../lib/campuses";
@@ -6,7 +6,8 @@ import { distanceLabel } from "../lib/walking";
 import { mapsPinUrl, mapsSearchUrl } from "../lib/maps";
 import type { Place } from "../lib/places-data";
 import type { Review } from "../lib/storage";
-import { apiEnabled, fetchGoogleReviews, softDeleteOne } from "../lib/api";
+import { apiEnabled, avatarSrc, fetchGoogleReviews, resetPlaceImageApi, softDeleteOne, uploadPlaceImage } from "../lib/api";
+import { shrinkImage } from "../lib/image";
 import AlleyDirections from "./AlleyDirections";
 import { PlaceTrust } from "./PlaceTrust";
 import { AddMenuPanel } from "./AddMenuPanel";
@@ -82,7 +83,79 @@ type Props = {
   onDeleted?: () => void;
     onNeedLogin: () => void;
 isAdmin: boolean; // user hiện tại có phải admin không (để hiển thị curated reviews)
+  /** admin vừa đổi / bỏ ảnh quán -> App cập nhật danh sách (url null = về icon mặc định) */
+  onImageChange?: (placeId: number, url: string | null) => void;
 };
+
+/** Ảnh quán ở đầu trang chi tiết. Admin đổi được ảnh hoặc quay về icon mặc định. */
+function PlacePhoto({ placeId, name, url, canEdit, onChange }: {
+    placeId: number; name: string; url?: string | null; canEdit: boolean;
+    onChange?: (placeId: number, url: string | null) => void;
+}) {
+    const fileRef = useRef<HTMLInputElement>(null);
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState("");
+    const [bad, setBad] = useState(false);
+    useEffect(() => { setBad(false); setMsg(""); }, [url, placeId]);
+
+    async function pick(file?: File) {
+        if (!file) return;
+        setBusy(true);
+        setMsg("");
+        try {
+            const res = await uploadPlaceImage(placeId, await shrinkImage(file, 1200));
+            onChange?.(placeId, res.image_url);
+            setMsg("Đã cập nhật ảnh quán.");
+        } catch (e) {
+            setMsg(e instanceof Error ? e.message : "Lỗi tải ảnh");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function reset() {
+        setBusy(true);
+        setMsg("");
+        try {
+            await resetPlaceImageApi(placeId);
+            onChange?.(placeId, null);
+            setMsg("Đã về ảnh mặc định.");
+        } catch (e) {
+            setMsg(e instanceof Error ? e.message : "Lỗi");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    const src = avatarSrc(url);
+    const hasPhoto = Boolean(src) && !bad;
+    if (!hasPhoto && !canEdit) return null; // user thường: quán chưa có ảnh thì không chiếm chỗ
+
+    return (
+        <div className="hx-place-photo">
+            {hasPhoto ? (
+                <img src={src!} alt={name} onError={() => setBad(true)} />
+            ) : (
+                <div className="hx-place-photo-empty" aria-hidden="true">🍜</div>
+            )}
+            {canEdit && (
+                <div className="hx-place-photo-actions">
+                    <input ref={fileRef} type="file" accept="image/*" hidden
+                        onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+                    <button type="button" className="hx-switch" disabled={busy} onClick={() => fileRef.current?.click()}>
+                        {busy ? "Đang xử lý…" : hasPhoto ? "Đổi ảnh quán" : "Thêm ảnh quán"}
+                    </button>
+                    {url && (
+                        <button type="button" className="hx-back-btn" disabled={busy} onClick={() => void reset()}>
+                            Dùng ảnh mặc định
+                        </button>
+                    )}
+                    {msg && <span className="hx-muted">{msg}</span>}
+                </div>
+            )}
+        </div>
+    );
+}
 
 type GData = Awaited<ReturnType<typeof fetchGoogleReviews>>;
 
@@ -213,7 +286,7 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
 
 /** Trang riêng của 1 quán: "Chi tiết" hoặc "Chỉ đường" (mở từ popup trong chat). */
 export function PlacePage({
-    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded, onDeleted
+    mode, place, campus, rating, reviews, info, route, loc, onBack, onSwitch, saved, canSave, onToggleSave, onNeedLogin, onBigMap, onSubmitReview, isAdmin, variant = "page", dishCount = 0, onMenuAdded, onDeleted, onImageChange
 }: Props) {
   const origin = CAMPUSES[campus];
   const [alley, setAlley] = useState<Directions | null>(null);
@@ -267,6 +340,8 @@ export function PlacePage({
 
         {mode === "detail" ? (
           <div className="hx-page-body">
+            <PlacePhoto placeId={place.id} name={place.name} url={place.image_url}
+              canEdit={apiEnabled() && isAdmin} onChange={onImageChange} />
             <p className="hx-page-sub">
               <span>{rating ? `${rating.avg.toFixed(1)}/5 ★ · ${rating.count} lượt` : "Chưa có đánh giá"}</span>
               <span>

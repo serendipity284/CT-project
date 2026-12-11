@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Menu, MessageCircle, Search, PlusCircle, User as UserIcon, Send, X, ClipboardList, ShieldCheck } from "lucide-react";
 import type { ChatTurn } from "../lib/chat-intent";
 import type { Place } from "../lib/places-data";
+import { avatarSrc } from "../lib/api";
 import { distanceLabel } from "../lib/walking";
 import { AccountMenu } from "./AccountMenu";
 import { CriteriaBar, OpenBadge, SortBar, StarterPanel, TypingBubble, type Criterion, type ListSort } from "./ChatExtras";
@@ -91,6 +92,7 @@ function priceShort(p: { price_min: number; price_max: number }) {
 
 function PlaceThumb({ url, alt }: { url?: string | null; alt: string }) {
   const [bad, setBad] = useState(false);
+  useEffect(() => setBad(false), [url]); // đổi ảnh xong thì thử tải lại
   if (url && !bad) {
     return <img className="hx-thumb" src={url} alt={alt} onError={() => setBad(true)} />;
   }
@@ -287,7 +289,7 @@ export function ChatHome({
                                   </span>
                                 </div>
                               </div>
-                              <PlaceThumb url={p.image_url} alt={p.name} />
+                              <PlaceThumb url={avatarSrc(p.image_url)} alt={p.name} />
                             </button>
                           );
                         })}

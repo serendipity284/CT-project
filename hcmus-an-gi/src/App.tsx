@@ -481,7 +481,7 @@ export default function App() {
       const detailedPlaces = list.map((p) => ({
         ...p,
         campus: p.campus as CampusId,
-        image_url: (p as { image_url?: string | null }).image_url ?? null,
+        image_url: avatarSrc((p as { image_url?: string | null }).image_url),
         dish_names: p.dish_names ?? [],
         dishes: menus[String(p.id)] ?? [], // Bắt buộc có mảng dishes kèm ingredients
       }));
@@ -1759,6 +1759,11 @@ export default function App() {
             reviews={activeReviews}
             info={<PlaceInfoText place={active} info={safeActiveInfo} />}
             isAdmin={isAdmin}
+            onImageChange={(placeId, url) => {
+              // cập nhật ngay trên giao diện, không cần tải lại cả danh sách
+              const full = avatarSrc(url);
+              setPlaces((prev) => prev.map((x) => (x.id === placeId ? { ...x, image_url: full } : x)));
+            }}
             route={{ coords: routeCoords, meta: routeMeta, loading: routeLoading, error: routeError }}
             onBack={() => setScreen(placeReturn === "classic" ? "classic" : "chat")}
             onSwitch={setPlaceMode}
@@ -1954,7 +1959,7 @@ export default function App() {
                           {(p as Place & { image_url?: string }).image_url ? (
                             <img
                               src={
-                                (p as Place & { image_url?: string }).image_url
+                                avatarSrc((p as Place & { image_url?: string }).image_url) ?? undefined
                               }
                               alt={p.name}
                             />
