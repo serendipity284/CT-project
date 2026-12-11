@@ -15,4 +15,10 @@ node_modules/
 serviceAccount.json
 **/serviceAccount*.json
 **/*firebase-adminsdk*.json
-Add-Content -Path .gitignore -Value "`nnode_modules/`nvenv/`n.env`n__pycache__/" -Encoding UTF8
+
+# rác cục bộ
+*.bak*
+test_results_*.txt
+.ruff_cache/
+_to_delete/
+_backup_*.zip

@@ -191,7 +191,6 @@ INGREDIENT_SYNONYMS: dict[str, str] = {
     "chả mực": "mực",
     "xì dầu": "đậu nành",
     "đậu phụ": "đậu nành",
-    "thịt gà": "thịt gà",
     "thịt vịt": "thịt vịt",
     "vịt": "thịt vịt",
     # gõ không dấu (chỉ khớp khi cả chuỗi không dấu, xem ingredient_groups)
@@ -342,4 +341,4 @@ def find_unverifiable_allergens(items: list[str] | None) -> list[str]:
         no_acc = strip_accents(low)
         if low in UNVERIFIABLE_MICRO_ALLERGENS or no_acc in UNVERIFIABLE_MICRO_ALLERGENS:
             blocked.append(item.strip())
-    return blocked
+    return blocked

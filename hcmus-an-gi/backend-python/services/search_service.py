@@ -13,7 +13,6 @@ from services.ranking import (
     PlaceCandidate,
     UserPreference,
     rank_places,
-    suggest_relaxation,
 )
 
 def preference_from_choices(q1: str, q2: Optional[str], allergies_text: str) -> UserPreference:
@@ -167,40 +166,6 @@ def run_search(
         )
 
     return ranked, relaxation or {}
-
-
-def preference_from_survey(
-    price_importance: int,
-    distance_importance: int,
-    quality_importance: int,
-    allergies_text: str,
-) -> UserPreference:
-    """
-    Chuyển kết quả 4 câu onboarding (thang 1-5) thành trọng số.
-    """
-    # Chuẩn hóa importance 1-5 → trọng số
-    total = price_importance + distance_importance + quality_importance
-    if total == 0:
-        total = 3
-    # freshness mặc định thấp hơn
-    w_price = price_importance / (total + 1.5)
-    w_distance = distance_importance / (total + 1.5)
-    w_quality = quality_importance / (total + 1.5)
-    w_freshness = 1.5 / (total + 1.5)
-
-    allergies = [
-        a.strip().lower()
-        for a in allergies_text.replace(";", ",").split(",")
-        if a.strip()
-    ]
-
-    return UserPreference(
-        w_price=round(w_price, 3),
-        w_distance=round(w_distance, 3),
-        w_quality=round(w_quality, 3),
-        w_freshness=round(w_freshness, 3),
-        allergies=allergies,
-    )
 
 
 def candidate_to_dict(p: PlaceCandidate) -> dict[str, Any]:

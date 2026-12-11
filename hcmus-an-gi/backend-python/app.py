@@ -32,9 +32,9 @@ from threading import Event, Thread
 
 import mysql.connector
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from jose import JWTError, jwt
+from jose import jwt
 import bcrypt
 from pydantic import BaseModel, EmailStr, Field
 from datetime import date
@@ -52,11 +52,9 @@ from services.dish_roles import (
 )
 from starlette.concurrency import run_in_threadpool
 from rate_limit import (
-    check_contribute_allowed,
     queue_enter,
     queue_leave,
     queue_stats,
-    record_contribute,
 )
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -71,7 +69,7 @@ from input_understanding.extractor import extract_intent, _extract_allergies_fal
 from input_understanding.validator import validate_intent
 from input_understanding.context import UNLIMITED_PATTERNS, merge_context, merge_limits
 from input_understanding.normalizer import parse_budget_bounds
-from input_understanding.food import accepts_any_dish, slugify_food, extract_search_keywords, fallback_extract_food, register_food_names
+from input_understanding.food import accepts_any_dish, extract_search_keywords, fallback_extract_food, register_food_names
 
 import firebase_admin
 from firebase_admin import credentials, auth as fb_auth
@@ -781,7 +779,6 @@ from services.contribution import (
 from services.walking import CAMPUS_GATES, campus_distances, origin_distances, gate_by_id
 
 # Toạ độ gốc = cổng chính của từng cơ sở (OSM). Khoảng cách thật tính theo cổng gần nhất (services/walking.py).
-# Cũ: "lang" = (10.87005, 106.8004) nằm cạnh ĐH CNTT, lệch ~750 m so với HCMUS Linh Trung.
 CAMPUSES = {
     "q5": {"lat": CAMPUS_GATES["q5"][0]["lat"], "lng": CAMPUS_GATES["q5"][0]["lng"], "short": "Quan 5"},
     "lang": {"lat": CAMPUS_GATES["lang"][0]["lat"], "lng": CAMPUS_GATES["lang"][0]["lng"], "short": "Lang DH"},
@@ -1368,7 +1365,7 @@ _RATING_SQL = (
 
 
 def _refresh_place_rating(cur, place_id: int) -> None:
-    """Cập nhật places.rating_avg / rating_count (dùng cho xếp hạng phía server, trước đây không bao giờ đổi)."""
+    """Cập nhật places.rating_avg / rating_count (dùng cho xếp hạng phía server)."""
     cur.execute(_RATING_SQL, (place_id,))
     row = cur.fetchone()
     avg, n = (row["avg"], row["n"]) if isinstance(row, dict) else row
@@ -2425,8 +2422,7 @@ SCAN_PER_HOUR = 20
 
 
 def _scan_allowed(user_id: str) -> tuple[bool, str]:
-    """Đọc menu tốn quota Gemini Vision: tối đa SCAN_PER_HOUR lần / giờ / tài khoản.
-    (Trước đây gọi check_contribute_allowed nhưng bỏ qua kết quả -> không giới hạn.)"""
+    """Đọc menu tốn quota Gemini Vision: tối đa SCAN_PER_HOUR lần / giờ / tài khoản."""
     now = time.time()
     q = [t for t in _scan_events.get(user_id, []) if now - t < 3600]
     if len(q) >= SCAN_PER_HOUR:
@@ -3229,6 +3225,41 @@ def admin_restore_place(place_id: int, user: dict = Depends(admin_user)):
         conn.close()
 
 
+class RenamePlaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+
+
+@app.patch("/admin/places/{place_id}/name")
+def admin_rename_place(place_id: int, body: RenamePlaceIn, user: dict = Depends(admin_user)):
+    """Admin đổi tên quán (mọi trạng thái). Ghi vào lịch sử cập nhật công khai của quán."""
+    name = re.sub(r"\s+", " ", body.name).strip()
+    if len(name) < 2:
+        raise HTTPException(400, "Tên quán cần ít nhất 2 ký tự")
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id, name, campus FROM places WHERE id=%s", (place_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy quán")
+        if row["name"] == name:
+            return {"ok": True, "name": name, "changed": False}
+        cur.execute(
+            "SELECT id FROM places WHERE id<>%s AND campus=%s AND LOWER(name)=LOWER(%s) AND is_active=1 LIMIT 1",
+            (place_id, row["campus"], name),
+        )
+        dup = cur.fetchone()
+        cur.execute("UPDATE places SET name=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s", (name, place_id))
+        log_update(cur, place_id, "edit", "; ".join(describe_edits(row, {"name": name})), "Admin cập nhật", user["id"])
+        conn.commit()
+        _GREVIEW_CACHE.pop(place_id, None)
+        return {"ok": True, "name": name, "changed": True,
+                "warning": f"Cùng cơ sở đã có quán khác tên giống vậy (ID {dup['id']})" if dup else None}
+    finally:
+        cur.close()
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # Báo sai / xác nhận thông tin quán + độ tin cậy
 # ---------------------------------------------------------------------------
@@ -3392,7 +3423,7 @@ def list_saved_places(user: dict = Depends(current_user)):
 
 @app.get("/places/menus")
 def places_menus(campus: str = "q5"):
-    """Thực đơn của mọi quán trong 1 cơ sở, 1 request (trước đây frontend gọi /info cho TỪNG quán)."""
+    """Thực đơn của mọi quán trong 1 cơ sở, 1 request (thay vì gọi /info cho từng quán)."""
     if campus not in CAMPUSES:
         raise HTTPException(400, "campus phai la q5 hoac lang")
     conn = get_conn()

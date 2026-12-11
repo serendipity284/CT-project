@@ -9,7 +9,6 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import pytest
 from input_understanding.normalizer import normalize_budget, normalize_budget_text
 
 

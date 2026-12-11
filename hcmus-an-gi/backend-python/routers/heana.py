@@ -6,31 +6,22 @@ Tích hợp vào app FastAPI hiện có bằng: app.include_router(heana.router,
 from __future__ import annotations
 
 import json
-import os
-from datetime import datetime
-from typing import Any, Optional
-from services.alley_routing import build_alley_route
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Header
-from jose import JWTError, jwt
 
 from models.schemas import (
-    ChatRequest,
-    ChatResponse,
     DirectionsRequest,
     DirectionsResponse,
-    OnboardingSurvey,
     PreferenceOut,
     PreferenceUpdate,
     RouteStepOut,
     SearchRequest,
     SearchResponse,
-    ExtractedIntent,
     SurveyAnswers
 )
 from services.ranking import UserPreference
 from services.search_service import (
     candidate_to_dict,
-    preference_from_survey,
     run_search,
     preference_from_choices
 )

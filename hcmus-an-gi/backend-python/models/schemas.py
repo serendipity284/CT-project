@@ -4,8 +4,8 @@ HEANA Pydantic Schemas - Input / Output / Preference
 
 from __future__ import annotations
 
-from datetime import datetime, time
-from typing import Any, Literal, Optional
+from datetime import datetime
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -33,57 +33,11 @@ class PreferenceOut(PreferenceUpdate):
     survey_done: bool = False
     updated_at: Optional[datetime] = None
 
-class OnboardingSurvey(BaseModel):
-    """4 câu hỏi onboarding theo Spec 1.1"""
-    price_importance: int = Field(..., ge=1, le=5, description="1=không quan tâm, 5=rất quan tâm giá")
-    distance_importance: int = Field(..., ge=1, le=5)
-    quality_importance: int = Field(..., ge=1, le=5)
-    allergies_text: str = Field("", description="Các thành phần dị ứng, cách nhau bởi dấu phẩy")
-
 
 class SurveyAnswers(BaseModel):
     q1: Literal["price", "distance", "quality", "any"]
     q2: Optional[Literal["price", "distance", "quality", "any"]] = None
     allergies_text: str = ""
-
-
-# ------------------------------------------------------------
-# Input Understanding (mở rộng)
-# ------------------------------------------------------------
-
-class ExtractedIntent(BaseModel):
-    intent: Literal[
-        "search_food",
-        "refine_search",
-        "recommendation",
-        "ask_directions",
-        "other",
-    ] = "search_food"
-
-    campus: Optional[Literal["q5", "lang"]] = None
-    budget: Optional[int] = Field(None, description="max_price VND")
-    radius_m: Optional[int] = None
-    required_dish: Optional[str] = None
-    cuisine: Optional[str] = None
-    keywords: list[str] = Field(default_factory=list)
-    # Có thể trích xuất dị ứng nếu user nhắc trong câu
-    mentioned_allergies: list[str] = Field(default_factory=list)
-
-
-class ChatRequest(BaseModel):
-    message: str
-    previous: dict[str, Any] = Field(default_factory=dict)
-    user_lat: Optional[float] = None
-    user_lng: Optional[float] = None
-
-
-class ChatResponse(BaseModel):
-    intent: ExtractedIntent
-    reply: str
-    ready: bool = False
-    missing_fields: list[str] = Field(default_factory=list)
-    places: list[dict] = Field(default_factory=list)
-    relaxation: Optional[dict] = None
 
 
 # ------------------------------------------------------------
