@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Place } from "../lib/heana-types";
+import { avatarSrc } from "../lib/api";
 
 interface PlaceListViewProps {
   places: Place[];
@@ -143,7 +144,7 @@ export const PlaceListView: React.FC<PlaceListViewProps> = ({
                 <div className="ds-card-left">
                   <div className="ds-thumb">
                     {place.image_url ? (
-                      <img src={place.image_url} alt={place.name} />
+                      <img src={avatarSrc(place.image_url) ?? undefined} alt={place.name} />
                     ) : (
                       <div className="ds-thumb-placeholder">🍜</div>
                     )}
