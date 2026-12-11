@@ -560,3 +560,18 @@
 /* đánh giá tổng hợp: hỏi xác nhận trước khi xóa + ô ngày */
 .hx-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: 0.6rem; padding: 0.25rem 0.6rem; border-radius: 0.6rem; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; font-size: 0.85rem; font-weight: 600; }
 .hx-date-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--hx-ink); }
+
+/* ---------- Ảnh quán ở trang chi tiết ---------- */
+.hx-place-photo { display: flex; flex-direction: column; gap: 0.6rem; }
+.hx-place-photo img,
+.hx-place-photo-empty {
+  width: 100%;
+  max-height: 16rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 1.1rem;
+  border: 1px solid #e4d9cc;
+  object-fit: cover;
+  background: #f1ebe3;
+}
+.hx-place-photo-empty { display: grid; place-items: center; font-size: 3rem; }
+.hx-place-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

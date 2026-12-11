@@ -32,7 +32,7 @@ from threading import Event, Thread
 
 import mysql.connector
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from jose import JWTError, jwt
 import bcrypt
@@ -146,6 +146,31 @@ def ensure_review_moderation_column():
                 "ALTER TABLE reviews ADD COLUMN moderation_status VARCHAR(20) NOT NULL DEFAULT 'clean' AFTER body"
             )
             conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.on_event("startup")
+def ensure_place_photos_table():
+    """Ảnh quán lưu thẳng trong DB dùng chung (không lưu file trên từng máy)."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS place_photos ("
+            "place_id INT NOT NULL PRIMARY KEY, mime VARCHAR(40) NOT NULL DEFAULT 'image/jpeg', "
+            "data MEDIUMBLOB NOT NULL, uploaded_by VARCHAR(64) DEFAULT NULL, "
+            "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+            "CONSTRAINT fk_photo_place FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        )
+        conn.commit()
+    except mysql.connector.Error as exc:
+        print(f"[PLACE_PHOTOS] {exc}")
     finally:
         cur.close()
         conn.close()
@@ -926,7 +951,7 @@ def list_places(
     try:
         sql = (
             "SELECT id, name, campus, lat, lng, alley_entrance_lat, alley_entrance_lng, "
-            "price_min, price_max, cuisine, address, note, hours_text AS hours "
+            "price_min, price_max, cuisine, address, note, hours_text AS hours, image_url "
             "FROM places WHERE campus = %s AND is_active = 1"
         )
         params: list[Any] = [campus]
@@ -1005,6 +1030,7 @@ def list_places(
                 "distance_kind": w["kind"] if w else "straight",
                 "gate_id": w["gate"] if w else None,
                 "dish_names": dish_names.get(p["id"], []),
+                "image_url": p.get("image_url"),
             }
         )
     out.sort(key=lambda x: x["meters"])
@@ -3260,6 +3286,83 @@ def place_info(place_id: int):
     finally:
         cur.close()
         conn.close()
+
+
+# ---------------------------------------------------------------- ảnh quán
+def _encode_place_photo(raw: bytes) -> bytes:
+    """Mở lại bằng Pillow (chặn file giả ảnh), cạnh dài tối đa 900px, nén JPEG."""
+    img = Image.open(io.BytesIO(raw))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    img.thumbnail((900, 900), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85, optimize=True)
+    return buf.getvalue()
+
+
+@app.get("/places/{place_id}/photo")
+def get_place_photo(place_id: int):
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT mime, data FROM place_photos WHERE place_id=%s", (place_id,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    if not row:
+        raise HTTPException(404, "Quan chua co anh")
+    # URL có ?v=<thời điểm> nên cache lâu được, đổi ảnh thì URL đổi theo
+    return Response(content=bytes(row["data"]), media_type=row["mime"],
+                    headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.post("/places/{place_id}/image")
+async def upload_place_image(place_id: int, file: UploadFile = File(...), user: dict = Depends(admin_user)):
+    if not (file.content_type or "").startswith("image/"):
+        raise HTTPException(400, "Chi nhan file anh")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "File anh rong")
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(400, "Anh toi da 8MB")
+    try:
+        data = await run_in_threadpool(_encode_place_photo, raw)
+    except Exception:
+        raise HTTPException(400, "Khong doc duoc file anh (jpeg/png/webp)")
+
+    new_url = f"/places/{place_id}/photo?v={int(time.time())}"
+    conn = get_conn()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT id FROM places WHERE id=%s", (place_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Khong tim thay quan")
+        cur.execute(
+            "INSERT INTO place_photos (place_id, mime, data, uploaded_by) VALUES (%s, 'image/jpeg', %s, %s) "
+            "ON DUPLICATE KEY UPDATE mime=VALUES(mime), data=VALUES(data), uploaded_by=VALUES(uploaded_by)",
+            (place_id, data, user.get("id")),
+        )
+        cur.execute("UPDATE places SET image_url=%s WHERE id=%s", (new_url, place_id))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return {"ok": True, "image_url": new_url}
+
+
+@app.delete("/places/{place_id}/image")
+def reset_place_image(place_id: int, user: dict = Depends(admin_user)):
+    """Bỏ ảnh quán -> giao diện quay về icon mặc định."""
+    conn = get_conn()
+    cur = conn.cursor()
+    try:
+        cur.execute("DELETE FROM place_photos WHERE place_id=%s", (place_id,))
+        cur.execute("UPDATE places SET image_url=NULL WHERE id=%s", (place_id,))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return {"ok": True, "image_url": None}
 
 
 @app.get("/places/{place_id}/dishes")

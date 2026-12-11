@@ -554,6 +554,28 @@ export async function uploadAvatar(file: File) {
 export const resetAvatarApi = () =>
     req<{ ok: boolean; user: MeUser }>("/users/me/avatar", { method: "DELETE" });
 
+/** Admin: tải ảnh quán lên (lưu trong DB dùng chung). Trả về image_url tương đối. */
+export async function uploadPlaceImage(placeId: number, file: File) {
+    const token = localStorage.getItem("hcmus_api_token");
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${BASE}/places/${placeId}/image`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+    });
+    if (!res.ok) {
+        let msg = res.statusText;
+        try { const j = await res.json(); msg = j.detail ?? msg; } catch { /* */ }
+        throw new Error(typeof msg === "string" ? msg : "Không tải được ảnh quán");
+    }
+    return res.json() as Promise<{ ok: boolean; image_url: string }>;
+}
+
+/** Admin: bỏ ảnh quán, quay về icon mặc định. */
+export const resetPlaceImageApi = (placeId: number) =>
+    req<{ ok: boolean; image_url: null }>(`/places/${placeId}/image`, { method: "DELETE" });
+
 
 export async function updateNameApi(name: string) {
   const data = await req<{ ok: boolean; user: MeUser }>("/users/me", {
