@@ -588,3 +588,23 @@
 .adm-photo-compare img,
 .adm-photo-empty { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 0.8rem; border: 1px solid #e4d9cc; background: #f1ebe3; }
 .adm-photo-empty { display: grid; place-items: center; font-size: 2.4rem; }
+
+
+/* ---- Nguồn đánh giá ngoài: chip + popup chọn nguồn ---- */
+.src-chip { min-height: 0; padding: 1px 8px; font-size: 11px; margin-right: 8px;
+  border-color: var(--src); color: var(--src); background: color-mix(in srgb, var(--src) 10%, white); }
+.src-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.src-opt { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid #d8cbbd; background: #fff; font: inherit; font-size: 0.9rem; cursor: pointer; }
+.src-opt:hover { border-color: var(--src, #8a7a6a); }
+.src-opt.is-on { border-color: var(--src, #8a7a6a); background: color-mix(in srgb, var(--src, #8a7a6a) 12%, white); font-weight: 600; }
+.src-more { border-style: dashed; }
+.src-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--src, #8a7a6a); }
+.src-picker { position: relative; max-width: 28rem; }
+.src-group { margin-top: 0.9rem; }
+.src-group-title { margin: 0 0 6px; font-size: 0.82rem; font-weight: 600; opacity: 0.7; }
+.src-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 8px; }
+.src-grid .src-opt { justify-content: flex-start; padding: 10px 12px; border-radius: 12px; }
+
+/* Giữ xuống hàng trong nội dung đánh giá */
+.hx-review-body, .adm-quote { white-space: pre-wrap; overflow-wrap: anywhere; }

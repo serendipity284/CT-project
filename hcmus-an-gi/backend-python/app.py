@@ -231,6 +231,35 @@ def start_ingredient_scan():
     worker.start()
 
 @app.on_event("startup")
+def ensure_curated_review_sources():
+    """curated_reviews.source: ENUM cũ -> VARCHAR (thêm nguồn mới khỏi phải ALTER nữa) + cột source_name."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='curated_reviews'",
+            (MYSQL["database"],),
+        )
+        cols = {r[0].lower(): str(r[1]).lower() for r in cur.fetchall()}
+        if not cols:
+            return
+        if cols.get("source") == "enum":
+            cur.execute("ALTER TABLE curated_reviews MODIFY source VARCHAR(30) NOT NULL DEFAULT 'other'")
+        if "source_name" not in cols:
+            cur.execute("ALTER TABLE curated_reviews ADD COLUMN source_name VARCHAR(60) NULL AFTER source")
+        conn.commit()
+    except mysql.connector.Error as e:
+        print("[curated_reviews migrate]", e)
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.on_event("startup")
 def ensure_place_menu_columns():
     try:
         conn = mysql.connector.connect(**MYSQL)
@@ -1118,7 +1147,13 @@ def admin_user(user: dict = Depends(verified_user)) -> dict:
 
 class CuratedReviewIn(BaseModel):
     place_id: int
-    source: Literal["google_maps", "facebook", "tiktok", "foody", "other"] = "other"
+    source: Literal[
+        "google_maps", "facebook", "tiktok", "foody",
+        "grabfood", "shopeefood", "befood", "threads", "instagram", "youtube", "lemon8",
+        "other",
+    ] = "other"
+    # Tên nguồn tự nhập khi source = "other" (VD: "Voz", "Blog ABC")
+    source_name: Optional[str] = Field(default=None, max_length=60)
     author_name: str = Field(default="Ẩn danh", max_length=120)
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     body: str = Field(min_length=2, max_length=1000)
@@ -1229,7 +1264,7 @@ def list_curated_reviews(place_id: int):
     conn = get_conn(); cur = conn.cursor(dictionary=True)
     try:
         cur.execute(
-            "SELECT id, source, author_name, rating, body, source_url, reviewed_at "
+            "SELECT id, source, source_name, author_name, rating, body, source_url, reviewed_at "
             "FROM curated_reviews WHERE place_id=%s ORDER BY id DESC LIMIT 50",
             (place_id,),
         )
@@ -1243,9 +1278,11 @@ def add_curated_review(body: CuratedReviewIn, user: dict = Depends(admin_user)):
     conn = get_conn(); cur = conn.cursor()
     try:
         cur.execute(
-            "INSERT INTO curated_reviews (place_id, source, author_name, rating, body, source_url, reviewed_at, created_by) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-            (body.place_id, body.source, body.author_name.strip() or "Ẩn danh", body.rating,
+            "INSERT INTO curated_reviews (place_id, source, source_name, author_name, rating, body, source_url, reviewed_at, created_by) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (body.place_id, body.source,
+             ((body.source_name or "").strip() or None) if body.source == "other" else None,
+             body.author_name.strip() or "Ẩn danh", body.rating,
              body.body.strip(), body.source_url, body.reviewed_at, user["id"]),
         )
         conn.commit()
