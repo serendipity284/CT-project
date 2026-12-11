@@ -472,7 +472,6 @@ def test_boredom_alone_offers_dishes_before_confirmation(source):
 
 
 def test_translated_regex_uses_original_names_and_amounts():
-    from types import SimpleNamespace
 
     with patch.dict("app._catalog_names", {"q5": ("phở",)}), \
          patch("app.extract_intent", side_effect=RuntimeError("offline")) as model, \

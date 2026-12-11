@@ -4,11 +4,7 @@ HEANA - Alley Graph Routing (2-stage navigation)
 Chặng 1: GPS Route (OSRM / external) từ user → Alley Entrance
 Chặng 2: Landmark Step-by-Step trên đồ thị hẻm (Dijkstra)
 
-Thay đổi so với bản cũ:
-- find_best_route: chọn cổng hẻm THỰC SỰ có đường đi tới quán (ngắn nhất),
-  thay vì chọn cổng gần nhất theo đường chim bay.
-- add_edge bỏ qua cạnh trỏ tới node không nằm trong đồ thị (tránh KeyError).
-- Hướng dẫn chiều ngược có khoảng cách + tên điểm mốc.
+find_best_route chọn cổng hẻm có đường đi thực sự tới quán (ngắn nhất), không phải cổng gần nhất theo đường chim bay.
 """
 
 from __future__ import annotations
@@ -189,12 +185,6 @@ def find_best_route(graph: AlleyGraph, place_id: int) -> AlleyRouteResult:
         found=False,
         message="Chưa có đường nối từ cổng hẻm nào tới quán này (dữ liệu hẻm chưa đầy đủ).",
     )
-
-
-def find_entrance_for_place(graph: AlleyGraph, place_id: int) -> Optional[AlleyNode]:
-    """Giữ tương thích API cũ: cổng hẻm của tuyến ngắn nhất tới quán."""
-    res = find_best_route(graph, place_id)
-    return res.entrance_node if res.found else None
 
 
 def build_alley_route(graph: AlleyGraph, place_id: int) -> AlleyRouteResult:

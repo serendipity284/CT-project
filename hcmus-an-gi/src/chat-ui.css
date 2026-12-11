@@ -316,7 +316,7 @@
   .hx-auth { padding: 0 0.7rem; }
   .hx-main { padding: 0.8rem; }
   .hx-rail.is-open { width: 10.5rem; }
-  /* Điện thoại: thu nhỏ icon bot và bỏ thụt lề để danh sách quán đủ chỗ (trước đây ảnh bị tràn khỏi khung) */
+  /* Điện thoại: thu nhỏ icon bot và bỏ thụt lề để danh sách quán đủ chỗ */
   .hx-rail { width: 2.6rem; }
   .hx-burger { width: 2.6rem; }
   .hx-avatar { width: 2.6rem; }
@@ -608,3 +608,18 @@
 
 /* Giữ xuống hàng trong nội dung đánh giá */
 .hx-review-body, .adm-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Admin sửa tên quán tại chỗ */
+.hx-page-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.hx-page-title-wrap .hx-page-title { flex: none; }
+.hx-title-edit {
+  display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; margin-left: 0.4rem;
+  vertical-align: middle; border: 1px solid var(--hx-brown); border-radius: 999px;
+  background: transparent; color: var(--hx-ink); cursor: pointer; flex: none;
+}
+.hx-title-edit:hover:not(:disabled) { background: var(--hx-brown); color: #fff; }
+.hx-title-edit:disabled { opacity: 0.5; cursor: default; }
+.hx-title-form { display: flex; align-items: center; gap: 0.25rem; }
+.hx-title-form .field { flex: 1; min-width: 0; font-size: 1rem; font-weight: 600; }
+.hx-title-msg { font-size: 0.8rem; color: var(--hx-muted, #7a6a5a); text-align: center; }
+.hx-side .hx-title-msg { text-align: left; }

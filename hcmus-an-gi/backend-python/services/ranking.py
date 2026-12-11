@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Any, Optional
+from typing import Optional
 import re
 from services.ingredient_names import (
     canonical_allergen_list,
@@ -176,30 +176,6 @@ def find_dish_allergen_hits(dish: DishCandidate, canon_allergies: set[str]) -> s
     return dish_tokens.intersection(canon_allergies)
 
 
-def has_allergy_conflict(
-    ingredients: list[str],
-    allergies: list[str],
-    dish_name: str = "",
-) -> bool:
-    """
-    Hard Filter - Allergy Rule (Spec 1.4 & PAT-01)
-    Trả về True nếu có giao giữa (ingredients + dish_name) và allergies (bị cấm).
-    """
-    canon_allergies = set(canonical_allergen_list(allergies))
-    if not canon_allergies:
-        return False
-    dummy = DishCandidate(
-        dish_id=0,
-        dish_name=dish_name,
-        price=0,
-        ingredients=ingredients,
-        place_id=0,
-    )
-    return len(find_dish_allergen_hits(dummy, canon_allergies)) > 0
-
-
-
-
 def is_core_cuisine_allergic(place, canon_allergies):
     """Tên quán / loại quán lộ rõ chất dị ứng ("Bún Cá Châu Đốc" với dị ứng cá).
 
@@ -222,27 +198,6 @@ def is_core_cuisine_allergic(place, canon_allergies):
             if _contains_word(raw, kw):
                 return True
     return False
-
-
-def is_open_now(
-    open_time: Optional[time],
-    close_time: Optional[time],
-    now: Optional[datetime] = None,
-) -> bool:
-    """
-    Hard Filter - Opening Hours Rule (Spec 1.4)
-    Hỗ trợ trường hợp qua đêm (close < open).
-    """
-    if open_time is None or close_time is None:
-        return True
-
-    now = now or datetime.now()
-    current = now.time()
-
-    if open_time <= close_time:
-        return open_time <= current <= close_time
-    else:
-        return current >= open_time or current <= close_time
 
 
 def bayesian_rating(avg: float, count: int, prior_avg: float = 3.5, prior_count: int = 10) -> float:
@@ -516,44 +471,3 @@ def rank_places(
         distance_lookup=distance_lookup,
     )
     return scored[:top_k]
-
-
-# ------------------------------------------------------------
-# Constraint Relaxation (PAT-03)
-# ------------------------------------------------------------
-
-def suggest_relaxation(
-    original_count: int,
-    required_dish: Optional[str],
-    max_price: Optional[int],
-    allergies: list[str],
-) -> dict[str, Any]:
-    """
-    Khi kết quả rỗng, gợi ý nới lỏng điều kiện (Spec 1.5 - Giai đoạn 2C).
-    """
-    suggestions = []
-    if required_dish:
-        suggestions.append({
-            "type": "remove_dish",
-            "message": f"Thử bỏ yêu cầu món «{required_dish}» để xem thêm quán khác.",
-        })
-    if max_price is not None and max_price < 80000:
-        suggestions.append({
-            "type": "increase_budget",
-            "message": f"Thử tăng ngân sách lên {max_price + 15000:,}đ trở lên.",
-            "new_budget": max_price + 15000,
-        })
-    if allergies:
-        suggestions.append({
-            "type": "review_allergies",
-            "message": "Một số quán bị loại do chứa thành phần dị ứng. Bạn có muốn xem lại danh sách dị ứng không?",
-        })
-    suggestions.append({
-        "type": "increase_radius",
-        "message": "Thử mở rộng bán kính tìm kiếm thêm 500m–1km.",
-    })
-    return {
-        "has_results": original_count > 0,
-        "suggestions": suggestions,
-    }
-

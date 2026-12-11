@@ -127,43 +127,4 @@ function scoreCandidates(
   return hardFilterAndRank(raw, pref, origin.lat, origin.lng, {
     maxRadiusM: radiusM, topK: 100,
   });
-}
-
-export function suggestRandomPlace(
-  candidates: (Place & { meters: number })[], // chính là `ranked` trong App.tsx (đã lọc campus/ngân sách/bán kính)
-  ratings: Record<number, { avg: number; count: number }>,
-  pref: UserPreference,
-  origin: { lat: number; lng: number },
-  radiusM: number,
-  excludeIds: number[] = [],
-  T = 0.15,
-  rng = Math.random,
-): Suggestion | null {
-  if (!candidates.length) return null;
-
-  // Map Place -> RawPlace để tái dùng công thức điểm có sẵn
-  const raw: RawPlace[] = candidates.map((p) => ({
-    id: p.id, name: p.name, campus: p.campus, address: p.address,
-    lat: p.lat, lng: p.lng, hours_text: p.hours,
-    price_min: p.price_min, price_max: p.price_max, cuisine: p.cuisine,
-    rating_avg: ratings[p.id]?.avg ?? 0,
-    rating_count: ratings[p.id]?.count ?? 0,
-    image_url: p.image_url,
-  }));
-
-  const scored = hardFilterAndRank(raw, pref, origin.lat, origin.lng, {
-    maxRadiusM: radiusM, topK: 100,
-  });
-  if (!scored.length) return null;
-
-  // Bỏ các quán đã gợi ý; nếu hết quán thì cho random lại từ đầu
-  let pool = scored.filter((s) => !excludeIds.includes(s.place_id));
-  if (!pool.length) pool = scored;
-
-  const probs = softmax(pool.map((s) => s.score), T);
-  const i = weightedPick(pool, probs, rng);
-  const chosen = pool[i];
-  const place = candidates.find((p) => p.id === chosen.place_id)!;
-
-  return { place, score: chosen.score, prob: probs[i], reason: explain(pref, chosen) };
-}
+}

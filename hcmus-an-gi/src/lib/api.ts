@@ -6,10 +6,6 @@ export function apiEnabled() {
   return Boolean(BASE);
 }
 
-export function apiBase() {
-  return BASE;
-}
-
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem("hcmus_api_token");
   return token
@@ -448,12 +444,6 @@ export async function contributeWithMenu(body: ContributeBody & { dishes: Scanne
   });
 }
 
-export async function fetchDishes(placeId: number) {
-  return req<{ id: number; name: string; price: number | null; note: string | null }[]>(
-    `/places/${placeId}/dishes`,
-  );
-}
-
 export type ApiDish = {
   id: number;
   name: string;
@@ -649,7 +639,6 @@ export const deleteCollectionApi = (collectionId: number) =>
     req<{ ok: boolean }>(`/collections/${collectionId}`, { method: "DELETE" });
 
 
-
 //admin truyen comment vao web
 
 export type ReviewSource =
@@ -808,6 +797,10 @@ export const deletePlaces = (b: { ids: number[]; mode: "soft" | "hard"; confirm_
   });
 export const fetchDeletedPlaces = () => req<DeleteCandidate[]>("/admin/places/deleted");
 export const restorePlace = (id: number) => req<{ ok: boolean }>(`/admin/places/${id}/restore`, { method: "POST" });
+export const renamePlaceAdmin = (id: number, name: string) =>
+  req<{ ok: boolean; name: string; changed: boolean; warning?: string | null }>(`/admin/places/${id}/name`, {
+    method: "PATCH", body: JSON.stringify({ name }),
+  });
 
 /** Xóa (ẩn) 1 quán: xem trước đúng ID đó rồi xác nhận luôn — dùng cho nút "Xóa quán" ở trang quán. */
 export async function softDeleteOne(id: number, reason?: string) {

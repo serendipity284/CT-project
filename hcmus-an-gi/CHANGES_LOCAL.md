@@ -234,3 +234,11 @@ Trước đây nút "Bổ sung menu" ở trang quán chỉ thêm món mới (ho�
 - **`services/ranking.py`**: lọc theo ngân sách khi không hỏi món cụ thể chỉ xét món chính (ly trà đá 3k không làm quán cơm "vừa túi tiền").
 - **Frontend**: ô "Loại" (Món chính / Món phụ / Nước uống / Topping) trong `MenuEditor`; `PlaceDetail` + panel thông tin quán hiện "Món phụ / nước" riêng.
 - Bản sao file trước khi sửa: `_backup_mon_chinh/`.
+
+---
+
+## Bổ sung 11/12/2026 — Admin đổi tên quán
+
+- **Backend** `PATCH /admin/places/{id}/name` (`app.py`, chỉ admin): gộp khoảng trắng, 2–180 ký tự; ghi lịch sử công khai `place_updates` ("Tên quán: cũ → mới", nguồn "Admin cập nhật"); xoá cache review Google của quán. Trùng tên với quán khác cùng cơ sở thì vẫn cho đổi nhưng trả `warning`. Không đổi schema.
+- **Frontend**: `PlacePage.tsx` thêm `PlaceTitle` — admin thấy nút ✏️ cạnh tên quán, sửa tại chỗ (Enter lưu, Esc hủy); `api.ts` thêm `renamePlaceAdmin`; `App.tsx` cập nhật tên trong danh sách ngay (`onNameChange`); CSS trong `chat-ui.css`.
+- Bản sao file trước khi sửa: `_backup_doi_ten_quan/`.

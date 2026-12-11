@@ -33,7 +33,7 @@ def ensure_contribution_schema(conn, database: str) -> None:
         have = {r[0].lower() for r in cur.fetchall()}
         if not have:
             return
-        if "note" not in have:  # ghi chú tách khỏi địa chỉ (trước đây nối "địa chỉ | ghi chú")
+        if "note" not in have:  # ghi chú lưu riêng, không nối vào địa chỉ
             cur.execute("ALTER TABLE places ADD COLUMN note VARCHAR(500) NULL")
         if "contributed_by" not in have:
             cur.execute("ALTER TABLE places ADD COLUMN contributed_by VARCHAR(64) NULL")

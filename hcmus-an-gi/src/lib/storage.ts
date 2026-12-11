@@ -33,7 +33,6 @@ const K = {
   users: "hcmus_users_db",
   contributions: "hcmus_contributions",
   loginAt: "hcmus_login_at",
-  guestPref: "hcmus_guest_pref",
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -204,24 +203,6 @@ export function addContribution(
   return list;
 }
 
-import type { UserPreference } from "./heana-types";
-
-export function getGuestPref(): UserPreference | null {
-  return read<UserPreference | null>(K.guestPref, null);
-}
-export function setGuestPref(p: UserPreference) {
-  write(K.guestPref, p);
-}
-export function isSurveySkipped(key: string): boolean {
-  return read<Record<string, boolean>>("hcmus_survey_skipped", {})[key] === true;
-}
-
-export function setSurveySkipped(key: string) {
-  const all = read<Record<string, boolean>>("hcmus_survey_skipped", {});
-  all[key] = true;
-  write("hcmus_survey_skipped", all);
-}
-
 export function renameUser(userId: string, name: string): User | null {
     const users = read<StoredUser[]>(K.users, []);
     const i = users.findIndex((u) => u.id === userId);
@@ -234,4 +215,4 @@ export function renameUser(userId: string, name: string): User | null {
     const next = { ...cur, name };
     setCurrentUser(next);
     return next;
-}
+}

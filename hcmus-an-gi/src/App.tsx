@@ -1,11 +1,9 @@
 import { matchesDish, openAt } from "./lib/chat-search";
 import { anyDishMatches, dishMatches } from "./lib/dish-match";
-import { useCallback, useEffect, useMemo,useRef, useState } from "react";
-import { Bookmark, RefreshCw, Send, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw, Send, Trash2 } from "lucide-react";
 import {
-  BUDGET_PRESETS,
   CAMPUSES,
-  RADIUS_PRESETS,
   haversine,
   vnd,
   gateById,
@@ -32,7 +30,6 @@ import {
   fetchPlaces as apiFetchPlaces,
   fetchReviews as apiFetchReviews,
   fetchSaves as apiFetchSaves,
-  fetchCollections as apiFetchCollections,
   getApiUser,
   apiSessionExpiresAt,
 
@@ -41,7 +38,6 @@ import {
   logoutApi,
   postHistory as apiPostHistory,
   postReview as apiPostReview,
-  signup as apiSignup,
   toggleSaveApi,
 
   postChat,
@@ -68,7 +64,6 @@ import {
   type UserPreference,
 } from "./lib/heana-types";
 import { FACTOR_LABEL, preferenceFromChoices } from "./lib/heana-ranking";
-//random-suggest-test
 import { suggestRandomPlaces } from "./lib/random-suggest";
 
 import {
@@ -77,16 +72,11 @@ import {
   getCurrentUser,
   sessionExpiresAt,
   getHistory,
-  getReviews,
   getSaves,
   signIn,
   signOut,
   signUp,
   toggleSave,
-  // getGuestPref,
-  // setGuestPref,
-  // isSurveySkipped,
-  // setSurveySkipped,
   renameUser,
   type HistoryItem,
   type Review,
@@ -94,15 +84,13 @@ import {
 } from "./lib/storage";
 
 import { ChatHome, type NavTarget } from "./components/ChatHome";
-import { PlacePage, ModerationBadge, type PlaceMode } from "./components/PlacePage";
+import { PlacePage, type PlaceMode } from "./components/PlacePage";
 import { ResultsMapPanel } from "./components/ResultsMapPanel";
 import { CampusToggle } from "./components/CampusToggle";
 import { ContributeForm } from "./components/ContributeForm";
 import { AdminPage } from "./components/AdminPage";
 import type { Criterion, ListSort } from "./components/ChatExtras";
 import { addViewed, cuisineNudge, loadViewed, recentPlaces, type ViewedPlace } from "./lib/view-history";
-
-// import { PlaceListView } from "./components/PlaceListView";
 
 import { fbAuth } from "./lib/firebase";
 import {
@@ -421,8 +409,6 @@ export default function App() {
     },
   ]);
   const [draft, setDraft] = useState("");
-  const [note, setNote] = useState("");
-  const [stars, setStars] = useState(5);
   const [page, setPage] = useState<"home" | "login">("home");
   // "chat" = giao diện chat mới (mặc định); "classic" = giao diện danh sách + bản đồ cũ
   const [screen, setScreen] = useState<"chat" | "place" | "classic" | "profile">("chat");
@@ -470,7 +456,6 @@ export default function App() {
     q1: "any",
     q2: null,
   });
-  // const askedFor = useRef<string | null>(null);
   // true = khảo sát này được bật từ nút 🎲 -> làm xong sẽ tự động random
   const pendingRandom = useRef(false);
   // tăng mỗi lần reset để buộc tính lại đường, kể cả khi quán đang chọn không đổi
@@ -480,10 +465,9 @@ export default function App() {
     if (!useApi) return;
     setApiError("");
     try {
-      const h = await apiHealth();
-    
+      await apiHealth();
       const list = await apiFetchPlaces(campus);
-      // 1 request lấy thực đơn cả cơ sở (trước đây gọi /info cho TỪNG quán: 100 quán = 100 request)
+      // 1 request lấy thực đơn cả cơ sở thay vì gọi /info cho từng quán
       const menus = await fetchMenus(campus).catch(() => ({} as Record<string, ApiDish[]>));
       const detailedPlaces = list.map((p) => ({
         ...p,
@@ -976,10 +960,6 @@ export default function App() {
   const activeReviews = placeReviews && placeReviews.placeId === active?.id
     ? placeReviews.list
     : reviews.filter((r) => r.placeId === active?.id);
-  const avg =
-    activeReviews.length > 0
-      ? activeReviews.reduce((s, r) => s + r.rating, 0) / activeReviews.length
-      : 0;
 
 
   async function remember(query: string, search = { campus, budget, radiusM: radius }) {
@@ -1098,7 +1078,6 @@ export default function App() {
     if (next.budget !== undefined) setBudget(next.budget);
     if (next.radiusM !== undefined) setRadius(next.radiusM);
   }
-    //recommend random 
     // opts.pref: dùng khảo sát vừa làm xong (state `pref` chưa kịp cập nhật trong cùng lượt render)
     // opts.reset: khảo sát mới -> cho phép bốc lại cả những quán đã gợi ý trước đó
     // opts.echo === false: không thêm bong bóng "user" (đã thêm lúc bắt đầu khảo sát)
@@ -1328,7 +1307,7 @@ export default function App() {
           });
         }
       } else {
-        // Chế độ offline vẫn sử dụng Regex cũ.
+        // Chế độ offline: nhận diện bằng regex.
         const result = replyFor(clean, intent);
         const lim = clean.toLowerCase().match(/(?:chỉ|còn|còn lại|lấy|gợi ý|hiện|tối đa|top|cho (?:mình|tôi|em|tui))\s+(?:lại\s+)?(\d{1,2})\s*quán|(?<![\d.,])(\d{1,2})\s*quán\s+(?:thôi|thui|là đủ|là được|đủ rồi)/);
         if (lim) setResultLimit(Math.min(20, Math.max(1, Number(lim[1] ?? lim[2]))));
@@ -1786,6 +1765,10 @@ export default function App() {
             reviews={activeReviews}
             info={<PlaceInfoText place={active} info={safeActiveInfo} />}
             isAdmin={isAdmin}
+            onNameChange={(placeId, name) => {
+              setPlaces((prev) => prev.map((x) => (x.id === placeId ? { ...x, name } : x)));
+              void loadFromApi();
+            }}
             onImageChange={(placeId, url) => {
               // cập nhật ngay trên giao diện, không cần tải lại cả danh sách
               const full = avatarSrc(url);
@@ -1898,9 +1881,9 @@ export default function App() {
       {apiError && <p className="error">{apiError}</p>}
       {regenMsg && <p className="muted">{regenMsg}</p>}
 
-      {/* BỐ CỤC MỚI: CỘT TRÁI NỘI DUNG CHÍNH - CỘT PHẢI THANH DANH MỤC (KHÔNG MAP, KHÔNG LỌC KHU VỰC) */}
+      {/* Bố cục: cột trái nội dung chính, cột phải thanh danh mục */}
       <div className="stage-no-map">
-        {/* CỘT TRÁI: NỘI DUNG CHÍNH */}
+        {/* Cột trái: nội dung chính */}
         <main className="main-content-panel">
           {tab === "list" && (
             <div className="ds-quan-container">
@@ -1954,9 +1937,6 @@ export default function App() {
                       : null;
 
                   const cleanAddress = splitAddress(p.address).address;
-                  const previewDishes = (
-                    p as Place & { dishes?: { name: string; price?: number }[] }
-                  ).dishes?.slice(0, 3);
 
                   return (
                     <div
@@ -2317,11 +2297,7 @@ function LoginPage({
           ← Về trang chính
         </button>
         <h1 className="title">HCMUS Ăn Gì</h1>
-        <p className="muted">
-          {/* {useApi
-            ? "Tài khoản lưu trên MySQL qua API Python."
-            : "Chế độ offline — tài khoản chỉ trên trình duyệt này."} */}
-        </p>
+        <p className="muted" />
         <form className="stack" onSubmit={submit}>
           {mode === "up" && (
             <input
