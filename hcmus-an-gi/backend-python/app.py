@@ -1291,11 +1291,13 @@ def list_reviews(place_id: Optional[int] = None):
         conn.close()
 
 
-# Điểm của quán = trung bình các review SẠCH, mỗi người chỉ tính review mới nhất.
+# Mỗi tài khoản được gửi tối đa REVIEW_LIMIT_PER_PLACE đánh giá cho cùng 1 quán.
+REVIEW_LIMIT_PER_PLACE = 5
+
+# Điểm của quán = trung bình mọi review SẠCH (spam/toxic không tính).
 _RATING_SQL = (
     "SELECT ROUND(AVG(r.rating), 2) AS avg, COUNT(*) AS n FROM reviews r "
-    "WHERE r.place_id = %s AND COALESCE(r.moderation_status, 'clean') = 'clean' "
-    "AND r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.place_id = r.place_id AND r2.user_id = r.user_id)"
+    "WHERE r.place_id = %s AND COALESCE(r.moderation_status, 'clean') = 'clean'"
 )
 
 
@@ -1329,14 +1331,13 @@ def refresh_all_place_ratings():
 
 @app.get("/reviews/summary")
 def reviews_summary():
-    """{place_id: {avg, count}} — chỉ review sạch, mỗi người 1 review mới nhất / quán."""
+    """{place_id: {avg, count}} — mọi review sạch của quán."""
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
     try:
         cur.execute(
             "SELECT r.place_id, ROUND(AVG(r.rating), 2) AS avg, COUNT(*) AS n FROM reviews r "
             "WHERE COALESCE(r.moderation_status, 'clean') = 'clean' "
-            "AND r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.place_id = r.place_id AND r2.user_id = r.user_id) "
             "GROUP BY r.place_id"
         )
         return {str(r["place_id"]): {"avg": float(r["avg"]), "count": int(r["n"])} for r in cur.fetchall()}
@@ -1347,19 +1348,19 @@ def reviews_summary():
 
 @app.get("/reviews/mine")
 def my_review(place_id: int, user: dict = Depends(current_user)):
-    """Đánh giá hiện tại của chính mình ở 1 quán (null nếu chưa đánh giá) -> form hiện lại để sửa."""
+    """Các đánh giá của chính mình ở 1 quán (mới nhất trước) + giới hạn số lượt."""
     conn = get_conn()
     cur = conn.cursor(dictionary=True)
     try:
         cur.execute(
             "SELECT id, place_id, rating, body, COALESCE(moderation_status, 'clean') AS moderation_status, created_at "
-            "FROM reviews WHERE place_id=%s AND user_id=%s ORDER BY id DESC LIMIT 1",
+            "FROM reviews WHERE place_id=%s AND user_id=%s ORDER BY id DESC",
             (place_id, user["id"]),
         )
-        row = cur.fetchone()
-        if row:
+        rows = cur.fetchall()
+        for row in rows:
             row["created_at"] = _iso_or_none(row["created_at"])
-        return row
+        return {"count": len(rows), "limit": REVIEW_LIMIT_PER_PLACE, "reviews": rows}
     finally:
         cur.close()
         conn.close()
@@ -1367,7 +1368,7 @@ def my_review(place_id: int, user: dict = Depends(current_user)):
 
 @app.post("/reviews")
 def add_review(body: ReviewIn, user: dict = Depends(verified_user)):
-    """Mỗi người 1 review / quán: viết lại thì cập nhật review cũ (trước đây 1 người spam được nhiều sao)."""
+    """Mỗi người tối đa REVIEW_LIMIT_PER_PLACE review / quán; mỗi lần gửi là 1 review mới."""
     clean_body = body.body.strip()
     status = classify_review_moderation(clean_body)
     conn = get_conn()
@@ -1377,24 +1378,22 @@ def add_review(body: ReviewIn, user: dict = Depends(verified_user)):
         if not cur.fetchone():
             raise HTTPException(404, "Không tìm thấy quán")
         cur.execute(
-            "SELECT id FROM reviews WHERE place_id=%s AND user_id=%s ORDER BY id DESC LIMIT 1",
+            "SELECT COUNT(*) FROM reviews WHERE place_id=%s AND user_id=%s",
             (body.place_id, user["id"]),
         )
-        old = cur.fetchone()
-        if old:
-            cur.execute(
-                "UPDATE reviews SET rating=%s, body=%s, moderation_status=%s, created_at=CURRENT_TIMESTAMP WHERE id=%s",
-                (body.rating, clean_body, status, old[0]),
+        used = cur.fetchone()[0] or 0
+        if used >= REVIEW_LIMIT_PER_PLACE:
+            raise HTTPException(
+                409, f"Bạn đã gửi đủ {REVIEW_LIMIT_PER_PLACE} đánh giá cho quán này."
             )
-        else:
-            cur.execute(
-                "INSERT INTO reviews (place_id, user_id, rating, body, moderation_status) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (body.place_id, user["id"], body.rating, clean_body, status),
-            )
+        cur.execute(
+            "INSERT INTO reviews (place_id, user_id, rating, body, moderation_status) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (body.place_id, user["id"], body.rating, clean_body, status),
+        )
         _refresh_place_rating(cur, body.place_id)
         conn.commit()
-        return {"ok": True, "moderation_status": status, "updated": bool(old)}
+        return {"ok": True, "moderation_status": status, "used": used + 1, "limit": REVIEW_LIMIT_PER_PLACE}
     finally:
         cur.close()
         conn.close()
