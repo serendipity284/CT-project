@@ -787,3 +787,32 @@ textarea.field { resize: vertical; font: inherit; }
     .btn-danger:disabled {
         opacity: 0.55;
     }
+/* Chọn cơ sở: Quận 5 / Làng Đại học */
+.campus-toggle {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: #f3ece4;
+  border: 1px solid #e8ddd1;
+}
+.campus-toggle-btn {
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0.95rem;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.92rem;
+  color: #6b5a4b;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.campus-toggle-btn:hover:not(.is-on):not(:disabled) { background: #ebe1d6; }
+.campus-toggle-btn.is-on {
+  background: #c2410c;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+.campus-toggle-btn:disabled { opacity: 0.6; cursor: default; }
+.ds-sort-left { display: flex; align-items: center; gap: 0.9rem; }
