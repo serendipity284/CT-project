@@ -67,6 +67,9 @@ export type ApiPlace = {
   lng: number;
   price_min: number;
   price_max: number;
+  /** giá món phụ / nước uống / topping (0 = chưa rõ); price_min/max chỉ tính món chính */
+  extra_price_min?: number;
+  extra_price_max?: number;
   cuisine: string;
   address: string;
   hours: string;
@@ -385,10 +388,21 @@ export async function contributePlace(body: ContributeBody) {
 }
 
 
+export type DishRole = "main" | "side" | "drink" | "topping";
+
+export const DISH_ROLE_LABEL: Record<DishRole, string> = {
+  main: "Món chính",
+  side: "Món phụ",
+  drink: "Nước uống",
+  topping: "Topping / thêm",
+};
+
 export type ScannedDish = {
   name: string;
   price: number | null;
   category?: string | null;
+  /** AI đọc menu đoán sẵn; người dùng sửa được. Chỉ món chính tính vào khoảng giá quán. */
+  role?: DishRole | null;
   note?: string | null;
   ingredients_text?: string; // chỉ dùng ở client, tách thành mảng khi gửi
 };
@@ -444,6 +458,7 @@ export type ApiDish = {
   id: number;
   name: string;
   category?: string | null;
+  role?: DishRole | null;
   price: number | null;
   note: string | null;
   ingredients?: string[];

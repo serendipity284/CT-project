@@ -7,6 +7,8 @@ import re
 import time
 from typing import Any
 
+from services.dish_roles import guess_role, normalize_role
+
 from google import genai
 from google.genai import types
 
@@ -26,7 +28,7 @@ Tra ve DUNG JSON (khong markdown) theo schema:
   "cuisine_hint": "loai mon CHINH cua quan, 1-3 tu, viet tieng Viet CO DAU (Cơm, Bún, Phở, Bánh mì, Trà sữa, Lẩu, Ăn vặt...), suy tu ten quan va da so mon",
   "currency": "VND",
   "dishes": [
-    {"name": "ten mon", "price": 35000, "category": "nhom mon (Com, Mi, Nuoc uong, Topping...) hoac null", "note": "size/ghi chu ngan hoac null"}
+    {"name": "ten mon", "price": 35000, "category": "nhom mon (Com, Mi, Nuoc uong, Topping...) hoac null", "role": "main|side|drink|topping", "note": "size/ghi chu ngan hoac null"}
   ],
   "notes": ["ghi chu chung cua quan: freeship, phu thu, VAT, khuyen mai, topping +5k..."]
 }
@@ -36,6 +38,13 @@ Quy tac:
 - Mon khong doc duoc gia van them voi price=null.
 - Giu nguyen tieng Viet co dau cua ten mon.
 - Khong bia mon, gia, so dien thoai khong co tren anh.
+- role = vai tro cua mon trong quan (BAT BUOC, dung de tinh khoang gia):
+  * "main": mon chinh, mon khach den quan de an (com tam, bun bo, pho, combo...).
+    Quan tra sua / ca phe / che / nuoc ep: do uong / che CHINH LA "main".
+  * "side": mon an kem / khai vi / trang mieng goi them (canh, cha gio, goi cuon, rau xao, khoai chien...).
+  * "drink": nuoc uong ban kem o quan KHONG chuyen do uong (tra da, nuoc ngot, nuoc suoi, bia...).
+  * "topping": phan them vao mon khac (them trung, them cha, com them, tran chau, thach...).
+  Dua vao ten mon, nhom mon tren menu, gia so voi mon khac va loai quan (cuisine_hint).
 """
 
 
@@ -117,6 +126,8 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
 
     seen: set[tuple[str, int | None]] = set()
     cleaned = []
+    cuisine_hint = str(data.get("cuisine_hint") or "")
+    place_hint = str(data.get("restaurant_hint") or "")
     for d in data.get("dishes") or []:
         if not isinstance(d, dict):
             continue
@@ -130,11 +141,13 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
         if key in seen:
             continue
         seen.add(key)
+        category = str(d.get("category") or "").strip()[:120] or None
         cleaned.append(
             {
                 "name": name[:180],
                 "price": price,
-                "category": (str(d.get("category") or "").strip()[:120] or None),
+                "category": category,
+                "role": normalize_role(d.get("role")) or guess_role(name, category, cuisine_hint, place_hint),
                 "note": (str(d.get("note") or "").strip()[:255] or None),
             }
         )
@@ -162,4 +175,4 @@ def scan_menu_images(images: list[tuple[bytes, str]]) -> dict[str, Any]:
 
 def scan_menu_image(image_bytes: bytes, mime: str = "image/jpeg") -> dict[str, Any]:
     """Giu ham cu cho code goi mot anh."""
-    return scan_menu_images([(image_bytes, mime)])
+    return scan_menu_images([(image_bytes, mime)])

@@ -2360,6 +2360,13 @@ function priceText(p: { price_min: number; price_max: number }) {
   return p.price_min === p.price_max ? vnd(p.price_min) : `${vnd(p.price_min)}–${vnd(p.price_max)}`;
 }
 
+/** Giá món phụ / nước / topping (để riêng khỏi khoảng giá món chính). "" nếu chưa có. */
+function extraPriceText(p: { extra_price_min?: number; extra_price_max?: number }) {
+  const lo = p.extra_price_min ?? 0, hi = p.extra_price_max ?? 0;
+  if (!(hi > 0)) return "";
+  return lo === hi ? vnd(hi) : `${vnd(lo)}–${vnd(hi)}`;
+}
+
 /** Gom món theo nhóm (giữ thứ tự xuất hiện). Món không nhóm → "Khác" nếu quán có nhóm khác. */
 function groupDishes(dishes: ApiDish[]): [string, ApiDish[]][] {
   const hasCats = dishes.some((d) => d.category);
@@ -2379,7 +2386,8 @@ function buildInfoText(place: Place, info: ApiPlaceInfo): string {
   const lines = [
     place.name,
     `Loại món: ${place.cuisine}`,
-    `Khoảng giá: ${priceText(place)}`,
+    `Khoảng giá (món chính): ${priceText(place)}`,
+    ...(extraPriceText(place) ? [`Món phụ / nước / topping: ${extraPriceText(place)}`] : []),
     `Giờ mở: ${place.hours || "Chưa rõ"}`,
     `Địa chỉ: ${address}`,
   ];
@@ -2470,6 +2478,12 @@ function PlaceInfoText({ place, info }: { place: Place; info: ApiPlaceInfo }) {
         <dd>{place.cuisine}</dd>
         <dt>Khoảng giá</dt>
         <dd>{priceText(place)}</dd>
+        {extraPriceText(place) && (
+          <>
+            <dt>Món phụ / nước</dt>
+            <dd>{extraPriceText(place)}</dd>
+          </>
+        )}
         <dt>Giờ mở</dt>
         <dd>{place.hours || "Chưa rõ"}</dd>
         {m?.hours && m.hours !== place.hours && (
