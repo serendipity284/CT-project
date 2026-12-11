@@ -575,3 +575,16 @@
 }
 .hx-place-photo-empty { display: grid; place-items: center; font-size: 3rem; }
 .hx-place-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+/* ---------- Đánh giá của chính mình (sửa được) ---------- */
+.hx-my-review { margin-top: 0.8rem; padding: 0.8rem 1rem; border: 1px solid #e4d9cc; border-radius: 1rem; background: #fff; display: flex; flex-direction: column; gap: 0.4rem; }
+.hx-my-review-head, .hx-my-review-body { margin: 0; }
+.hx-my-review-body { white-space: pre-wrap; }
+.hx-my-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+
+/* ---------- Duyệt ảnh quán (trang admin) ---------- */
+.adm-photo-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin: 0.6rem 0; }
+.adm-photo-compare figure { margin: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.adm-photo-compare img,
+.adm-photo-empty { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 0.8rem; border: 1px solid #e4d9cc; background: #f1ebe3; }
+.adm-photo-empty { display: grid; place-items: center; font-size: 2.4rem; }

@@ -15,6 +15,7 @@ const KIND_LABEL: Record<string, string> = {
   report: "Sửa theo báo sai",
   menu: "Cập nhật menu",
   edit: "Admin sửa",
+  photo: "Ảnh quán",
 };
 
 /** "2026-12-10T..." -> "10/12" */

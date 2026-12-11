@@ -181,6 +181,15 @@ export async function postReview(placeId: number, rating: number, body: string) 
   });
 }
 
+export type MyReview = {
+  id: number; place_id: number; rating: number; body: string;
+  moderation_status: "clean" | "spam" | "toxic"; created_at: string | null;
+};
+
+/** Đánh giá của chính mình ở quán này (null = chưa đánh giá). */
+export const fetchMyReview = (placeId: number) =>
+  req<MyReview | null>(`/reviews/mine?place_id=${placeId}`);
+
 export async function fetchSaves() {
   return req<number[]>("/saves");
 }
@@ -572,6 +581,24 @@ export async function uploadPlaceImage(placeId: number, file: File) {
     return res.json() as Promise<{ ok: boolean; image_url: string }>;
 }
 
+/** Người dùng gửi ảnh quán -> chờ admin duyệt. */
+export async function submitPlacePhoto(placeId: number, file: File) {
+    const token = localStorage.getItem("hcmus_api_token");
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${BASE}/places/${placeId}/photo-submissions`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+    });
+    if (!res.ok) {
+        let msg = res.statusText;
+        try { const j = await res.json(); msg = j.detail ?? msg; } catch { /* */ }
+        throw new Error(typeof msg === "string" ? msg : "Không gửi được ảnh");
+    }
+    return res.json() as Promise<{ ok: boolean; replaced: boolean }>;
+}
+
 /** Admin: bỏ ảnh quán, quay về icon mặc định. */
 export const resetPlaceImageApi = (placeId: number) =>
     req<{ ok: boolean; image_url: null }>(`/places/${placeId}/image`, { method: "DELETE" });
@@ -661,8 +688,16 @@ export type AdminMenuChange = {
     deleted?: boolean;
   }[];
 };
+export type AdminPhotoSubmission = {
+  id: number; place_id: number; place_name: string; author: string | null; created_at: string | null;
+  /** ảnh người dùng gửi (data URL) */
+  image: string;
+  /** ảnh quán hiện tại (đường dẫn tương đối hoặc null = icon mặc định) */
+  current_image_url: string | null;
+};
 export type AdminQueue = {
-  counts: { places: number; reports: number; reviews: number; menus: number };
+  counts: { places: number; reports: number; reviews: number; menus: number; photos?: number };
+  photos?: AdminPhotoSubmission[];
   places: AdminPendingPlace[];
   reports: AdminReport[];
   reviews: AdminFlaggedReview[];
@@ -683,6 +718,16 @@ export const restoreReview = (id: number) =>
 
 export const adminDeleteReview = (id: number) =>
   req<{ ok: boolean }>(`/admin/reviews/${id}`, { method: "DELETE" });
+
+export const approvePhotoSubmission = (id: number) =>
+  req<{ ok: boolean }>(`/admin/photo-submissions/${id}/approve`, { method: "POST" });
+
+export const rejectPhotoSubmission = (id: number, reason = "") =>
+  req<{ ok: boolean }>(`/admin/photo-submissions/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+
+/** Tổng số mục đang chờ duyệt (hiện trên nút "Duyệt"). */
+export const adminQueueTotal = (q: AdminQueue) =>
+  q.counts.places + q.counts.reports + q.counts.reviews + q.counts.menus + (q.counts.photos ?? 0);
 
 export const reviewMenuChange = (id: number, action: "accept" | "revert") =>
   req<{ ok: boolean }>(`/admin/menu-changes/${id}/${action}`, { method: "POST" });
