@@ -19,8 +19,18 @@ import { walkMinutesFromMeters } from "../lib/geo";
 import { Bookmark } from "lucide-react";
 import {
     addCuratedReview, deleteCuratedReview, fetchCuratedReviews,
-    SOURCE_LABEL, type CuratedReview, type ReviewSource
+    SOURCE_LABEL, SOURCE_COLOR, MAIN_SOURCES, EXTRA_SOURCE_GROUPS, sourceLabel,
+    type CuratedReview, type ReviewSource
 } from "../lib/api";
+import { createPortal } from "react-dom";
+
+/** Enter trong ô 1 dòng không tự gửi form; trong textarea Enter = xuống hàng. Chỉ gửi bằng nút. */
+function blockEnterSubmit(e: React.KeyboardEvent<HTMLFormElement>) {
+  if (e.key !== "Enter") return;
+  const t = e.target as HTMLElement;
+  if (t instanceof HTMLTextAreaElement) { e.stopPropagation(); return; }
+  if (t instanceof HTMLInputElement) e.preventDefault();
+}
 
 /** 5 ngôi sao (cùng kiểu sao vàng ở thẻ quán), tô theo điểm 1–5 của đánh giá nguồn ngoài. */
 function StarRow({ value }: { value: number }) {
@@ -223,9 +233,65 @@ function AdminDeleteButton({ placeId, placeName, onDeleted }: { placeId: number;
     );
 }
 
+/** Popup chọn nguồn phụ (GrabFood, ShopeeFood, Threads…) hoặc tự nhập tên nguồn. */
+function SourcePickerModal({ current, currentName, onPick, onClose }: {
+    current: ReviewSource; currentName: string;
+    onPick: (src: ReviewSource, name?: string) => void; onClose: () => void;
+}) {
+    const [custom, setCustom] = useState(current === "other" ? currentName : "");
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [onClose]);
+    return createPortal(
+        <div className="sv-overlay" role="dialog" aria-modal="true" aria-label="Chọn nguồn đánh giá" onClick={onClose}>
+            <div className="sv-card src-picker" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="col-x" aria-label="Đóng" onClick={onClose}><X size={20} /></button>
+                <h3>Chọn nguồn khác</h3>
+                {EXTRA_SOURCE_GROUPS.map((g) => (
+                    <div key={g.title} className="src-group">
+                        <p className="src-group-title">{g.title}</p>
+                        <div className="src-grid">
+                            {g.items.map((k) => (
+                                <button key={k} type="button"
+                                    className={k === current ? "src-opt is-on" : "src-opt"}
+                                    style={{ ["--src" as string]: SOURCE_COLOR[k] ?? "#8a7a6a" }}
+                                    onClick={() => onPick(k)}>
+                                    <span className="src-dot" />{SOURCE_LABEL[k]}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                ))}
+                <form className="src-group" onSubmit={(e) => { e.preventDefault(); if (custom.trim()) onPick("other", custom.trim()); }}>
+                    <p className="src-group-title">Nguồn khác nữa? Tự nhập tên</p>
+                    <div className="row">
+                        <input className="field grow" maxLength={60} value={custom} autoFocus={current === "other"}
+                            placeholder="VD: Voz, Blog Ăn gì quận 5…" onChange={(e) => setCustom(e.target.value)} />
+                        <button type="submit" className="btn-primary" disabled={!custom.trim()}>Dùng</button>
+                    </div>
+                </form>
+            </div>
+        </div>,
+        document.body,
+    );
+}
+
+/** Chip nhãn nguồn, có màu nhận diện */
+function SourceChip({ r }: { r: Pick<CuratedReview, "source" | "source_name"> }) {
+    return (
+        <span className="chip src-chip" style={{ ["--src" as string]: SOURCE_COLOR[r.source] ?? "#8a7a6a" }}>
+            {sourceLabel(r)}
+        </span>
+    );
+}
+
 function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolean }) {
     const [list, setList] = useState<CuratedReview[]>([]);
     const [source, setSource] = useState<ReviewSource>("google_maps");
+    const [sourceName, setSourceName] = useState(""); // tên tự nhập khi source = "other"
+    const [pickerOpen, setPickerOpen] = useState(false);
     const [author, setAuthor] = useState("");
     const [rating, setRating] = useState("");
     const [body, setBody] = useState("");
@@ -246,7 +312,8 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
         setErr("");
         try {
             await addCuratedReview({
-                place_id: placeId, source, author_name: author.trim() || undefined,
+                place_id: placeId, source, source_name: source === "other" ? sourceName.trim() || undefined : undefined,
+                author_name: author.trim() || undefined,
                 rating: rating ? Number(rating) : null, body: body.trim(), source_url: url.trim() || undefined,
                 reviewed_at: reviewedAt || undefined,
             });
@@ -260,11 +327,9 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
             <h3 className="hx-page-h3">Đánh giá tổng hợp từ các nguồn</h3>
             {list.map((r) => (
                 <p key={r.id} className="hx-review-line">
-                    <span className="chip" style={{ minHeight: 0, padding: "1px 8px", fontSize: 11, marginRight: 8 }}>
-                        {SOURCE_LABEL[r.source]}
-                    </span>
+                    <SourceChip r={r} />
                     <strong>{r.author_name}</strong>{r.rating ? <> · <StarRow value={r.rating} /></> : null}
-                    {r.reviewed_at && <span className="muted"> · {formatDate(r.reviewed_at)}</span>} — {r.body}
+                    {r.reviewed_at && <span className="muted"> · {formatDate(r.reviewed_at)}</span>} — <span className="hx-review-body">{r.body}</span>
                     {r.source_url && <> <a target="_blank" rel="noreferrer" href={r.source_url}>(nguồn)</a></>}
                     {isAdmin && (confirmId === r.id ? (
                         <span className="hx-confirm" role="alertdialog" aria-label="Xác nhận xóa">
@@ -285,10 +350,31 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
                 </p>
             ))}
             {isAdmin && (
-                <form className="stack" onSubmit={submit}>
-                    <select className="field" value={source} onChange={(e) => setSource(e.target.value as ReviewSource)}>
-                        {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    </select>
+                <form className="stack" onSubmit={submit} onKeyDown={blockEnterSubmit}>
+                    <div className="src-row" role="radiogroup" aria-label="Nguồn đánh giá">
+                        {MAIN_SOURCES.map((k) => (
+                            <button key={k} type="button" role="radio" aria-checked={source === k}
+                                className={source === k ? "src-opt is-on" : "src-opt"}
+                                style={{ ["--src" as string]: SOURCE_COLOR[k] ?? "#8a7a6a" }}
+                                onClick={() => setSource(k)}>
+                                <span className="src-dot" />{SOURCE_LABEL[k]}
+                            </button>
+                        ))}
+                        {MAIN_SOURCES.includes(source) ? (
+                            <button type="button" className="src-opt src-more" onClick={() => setPickerOpen(true)}>Khác…</button>
+                        ) : (
+                            <button type="button" role="radio" aria-checked className="src-opt is-on"
+                                style={{ ["--src" as string]: SOURCE_COLOR[source] ?? "#8a7a6a" }}
+                                title="Bấm để đổi nguồn" onClick={() => setPickerOpen(true)}>
+                                <span className="src-dot" />{sourceLabel({ source, source_name: sourceName })} ▾
+                            </button>
+                        )}
+                    </div>
+                    {pickerOpen && (
+                        <SourcePickerModal current={source} currentName={sourceName}
+                            onClose={() => setPickerOpen(false)}
+                            onPick={(k, name) => { setSource(k); setSourceName(name ?? ""); setPickerOpen(false); }} />
+                    )}
                     <input className="field" placeholder="Tên người đánh giá" value={author} onChange={(e) => setAuthor(e.target.value)} />
                     <input className="field" type="number" min={1} max={5} placeholder="Số sao (tùy chọn)" value={rating} onChange={(e) => setRating(e.target.value)} />
                     <input className="field" placeholder="Link nguồn (tùy chọn)" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -297,7 +383,8 @@ function CuratedReviews({ placeId, isAdmin }: { placeId: number; isAdmin: boolea
                         <input className="field" type="date" max={today} value={reviewedAt}
                             onChange={(e) => setReviewedAt(e.target.value)} />
                     </label>
-                    <input className="field" required minLength={2} placeholder="Nội dung đánh giá" value={body} onChange={(e) => setBody(e.target.value)} />
+                    <textarea className="field" rows={3} required minLength={2} maxLength={1000}
+                        placeholder="Nội dung đánh giá (Enter để xuống hàng)" value={body} onChange={(e) => setBody(e.target.value)} />
                     {err && <p className="error">{err}</p>}
                     <button className="btn-primary" type="submit">Thêm đánh giá</button>
                 </form>
@@ -389,7 +476,7 @@ export function PlacePage({
             {reviews.slice(0, 10).map((r) => (
               <p key={r.id} className="hx-review-line">
                 <strong>{r.authorName}</strong> · <StarRow value={r.rating} />
-                <ModerationBadge status={r.moderationStatus} /> — {r.body}
+                <ModerationBadge status={r.moderationStatus} /> — <span className="hx-review-body">{r.body}</span>
               </p>
             ))}
             {onSubmitReview && (
@@ -549,6 +636,7 @@ function QuickReviewBox({
       ) : (
         <form
           style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          onKeyDown={blockEnterSubmit}
           onSubmit={async (e) => {
             e.preventDefault();
             if (!text.trim() || busy) return;
@@ -585,10 +673,10 @@ function QuickReviewBox({
           </div>
           <textarea
             className="field"
-            rows={2}
+            rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Nhập thử feedback (clean / spam / toxic)..."
+            placeholder="Nhập thử feedback (clean / spam / toxic)... — Enter để xuống hàng"
             required
             minLength={4}
             maxLength={REVIEW_MAX}

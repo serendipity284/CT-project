@@ -278,7 +278,8 @@ ON DUPLICATE KEY UPDATE instruction=VALUES(instruction);
 CREATE TABLE IF NOT EXISTS curated_reviews (
   id          INT AUTO_INCREMENT PRIMARY KEY,
   place_id    INT NOT NULL,
-  source      ENUM('google_maps','facebook','tiktok','foody','other') NOT NULL DEFAULT 'other',
+  source      VARCHAR(30) NOT NULL DEFAULT 'other', -- google_maps, facebook, tiktok, foody, grabfood, shopeefood, befood, threads, instagram, youtube, lemon8, other
+  source_name VARCHAR(60) NULL,                     -- tên tự nhập khi source = 'other'
   author_name VARCHAR(120) NOT NULL DEFAULT 'Ẩn danh',
   rating      TINYINT NULL,
   body        VARCHAR(1000) NOT NULL,
