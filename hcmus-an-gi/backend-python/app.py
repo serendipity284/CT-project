@@ -858,8 +858,10 @@ def login(body: LoginIn):
     try:
         cur.execute("SELECT * FROM users WHERE email = %s", (body.email.lower(),))
         row = cur.fetchone()
-        if not row or not verify_password(body.password, row["password_hash"]):
-            raise HTTPException(401, "Email hoac mat khau sai")
+        if not row:
+            raise HTTPException(404, "Chưa có tài khoản")
+        if not verify_password(body.password, row["password_hash"] or ""):
+            raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
         token = make_token(row["id"], row["email"], bool(row.get("email_verified")))
         return {
             "token": token,
