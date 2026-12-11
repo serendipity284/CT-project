@@ -8,6 +8,9 @@ export type Place = {
   lng: number;
   price_min: number;
   price_max: number;
+  /** giá món phụ / nước / topping, để riêng khỏi khoảng giá món chính */
+  extra_price_min?: number;
+  extra_price_max?: number;
   cuisine: string;
   address: string;
   hours: string;

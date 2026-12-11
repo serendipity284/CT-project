@@ -46,6 +46,10 @@ from PIL import Image, ImageOps
 
 from menu_scan import scan_menu_images
 from services.ingredient_analyzer import analyze_dishes_background, poll_missing_ingredients
+from services.dish_roles import (
+    ROLE_LABELS, backfill_loop as dish_role_backfill, classify_place_background, ensure_schema as ensure_dish_role_schema,
+    normalize_role, recompute_place_prices, split_price_ranges,
+)
 from starlette.concurrency import run_in_threadpool
 from rate_limit import (
     check_contribute_allowed,
@@ -283,6 +287,26 @@ def ensure_place_menu_columns():
     finally:
         cur.close()
         conn.close()
+@app.on_event("startup")
+def ensure_dish_roles():
+    """Cột dishes.dish_role/role_source + places.extra_price_*; rồi chạy nền phân loại món cũ
+    (món chính / phụ / nước / topping) và tính lại khoảng giá chỉ theo món chính."""
+    try:
+        conn = mysql.connector.connect(**MYSQL)
+    except mysql.connector.Error:
+        return
+    try:
+        ensure_dish_role_schema(conn, MYSQL["database"])
+    except mysql.connector.Error as e:
+        print("[dish_roles schema]", e)
+        return
+    finally:
+        conn.close()
+    stop = Event()
+    app.state.dish_role_stop = stop
+    Thread(target=dish_role_backfill, args=(stop,), daemon=True, name="dish-roles").start()
+
+
 @app.on_event("startup")
 def ensure_contribution_tables():
     """Cột places.note / contributed_by, bảng contribute_events (rate limit), place_reports (báo sai)."""
@@ -672,12 +696,13 @@ def geocode_preview(body: GeocodeIn):
     return {"found": True, **got}
 
 
-def derive_prices(pmin, pmax, dishes):
-    """Bo trong gia -> lay min/max tu gia cac mon AI doc duoc (khong co thi 0 = chua ro)."""
-    prices = [d.price for d in dishes if d.price is not None and d.price > 0]
-    lo = pmin if pmin is not None else (min(prices) if prices else 0)
-    hi = pmax if pmax is not None else (max(prices) if prices else lo)
-    return lo, max(hi, lo)
+def derive_prices(pmin, pmax, dishes, cuisine=None, place_name=None):
+    """Bo trong gia -> lay min/max tu gia MON CHINH (bo nuoc uong / topping / mon phu).
+    Tra (lo, hi, extra_lo, extra_hi); 0 = chua ro."""
+    pr = split_price_ranges(dishes, cuisine, place_name)
+    lo = pmin if pmin is not None else pr["main_lo"]
+    hi = pmax if pmax is not None else (pr["main_hi"] or lo)
+    return lo, max(hi, lo), pr["extra_lo"], pr["extra_hi"]
 
 def _parse_ings(v) -> list[str]:
     if not v:
@@ -710,8 +735,9 @@ def fetch_menu(cur, place_ids):
     fmt = ",".join(["%s"] * len(place_ids))
     try:
         cur.execute(
-            f"SELECT id, place_id, name, price, description, image_url, ingredients "
-            f"FROM dishes WHERE place_id IN ({fmt}) AND is_available = 1 ORDER BY id",
+            f"SELECT id, place_id, name, price, description, image_url, ingredients, dish_role "
+            f"FROM dishes WHERE place_id IN ({fmt}) AND is_available = 1 "
+            f"ORDER BY FIELD(COALESCE(dish_role,'main'),'main','side','drink','topping'), id",
             list(place_ids),
         )
         for d in cur.fetchall():
@@ -719,7 +745,8 @@ def fetch_menu(cur, place_ids):
                 {
                     "id": d["id"],
                     "name": d["name"],
-                    "category": None,
+                    "category": ROLE_LABELS.get(d.get("dish_role") or "main"),
+                    "role": d.get("dish_role") or "main",
                     "price": d["price"],
                     "note": d["description"],
                     "ingredients": _parse_ings(d["ingredients"]),
@@ -993,7 +1020,7 @@ def list_places(
     try:
         sql = (
             "SELECT id, name, campus, lat, lng, alley_entrance_lat, alley_entrance_lng, "
-            "price_min, price_max, cuisine, address, note, hours_text AS hours, image_url "
+            "price_min, price_max, extra_price_min, extra_price_max, cuisine, address, note, hours_text AS hours, image_url "
             "FROM places WHERE campus = %s AND is_active = 1"
         )
         params: list[Any] = [campus]
@@ -1063,8 +1090,10 @@ def list_places(
                 "campus": p["campus"],
                 "lat": lat,
                 "lng": lng,
-                "price_min": int(p["price_min"]), 
+                "price_min": int(p["price_min"]),
                 "price_max": int(p["price_max"]),
+                "extra_price_min": int(p.get("extra_price_min") or 0),
+                "extra_price_max": int(p.get("extra_price_max") or 0),
                 "cuisine": p["cuisine"],
                 **_split_address(p["address"], p.get("note")),
                 "hours": p["hours"],
@@ -2313,7 +2342,8 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
                 raise HTTPException(429, msg)
 
             lat, lng, approx, source = resolve_location(body.address, body.lat, body.lng, body.maps_url, body.campus)
-            price_min, price_max = derive_prices(body.price_min, body.price_max, dishes)
+            price_min, price_max, extra_min, extra_max = derive_prices(
+                body.price_min, body.price_max, dishes, body.cuisine, name)
 
             cur.execute("SELECT id, name, address, lat, lng FROM places WHERE campus=%s "
                         "AND (is_active=1 OR review_status='pending')", (body.campus,))
@@ -2334,31 +2364,40 @@ def _create_place(body, dishes: list, request: Request, background_tasks: Backgr
             hours = ((body.hours or "").strip() or ((mm.hours or "").strip() if mm else "") or None)
             cur.execute(
                 """INSERT INTO places
-                (name, campus, lat, lng, price_min, price_max, cuisine, address, note, hours_text,
-                 phone, menu_notes, contributed_by, is_active, review_status)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,'pending')""",
-                (name, body.campus, lat, lng, price_min, price_max, body.cuisine.strip(),
+                (name, campus, lat, lng, price_min, price_max, extra_price_min, extra_price_max, cuisine, address,
+                 note, hours_text, phone, menu_notes, contributed_by, is_active, review_status)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,'pending')""",
+                (name, body.campus, lat, lng, price_min, price_max, extra_min, extra_max, body.cuisine.strip(),
                  body.address.strip()[:255], (body.note or "").strip()[:500] or None,
                  hours[:80] if hours else None, phone, menu_notes, user["id"]),
             )
             place_id = cur.lastrowid
 
             missing_ingredient_ids = []
+            need_role_ai = False
             for d in dishes:
                 ingredients = _clean_ings(d.ingredients)
+                role = normalize_role(d.role)
+                need_role_ai |= role is None
                 cur.execute(
-                    "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
-                    "VALUES (%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url, dish_role, role_source) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                     (place_id, d.name.strip()[:180], d.price if d.price is not None else 0,
                      json.dumps(ingredients, ensure_ascii=False),
-                     (d.note or d.category or "").strip()[:300] or None, None),
+                     (d.note or d.category or "").strip()[:300] or None, None, role, "user" if role else None),
                 )
                 if not ingredients:
                     missing_ingredient_ids.append(cur.lastrowid)
+            if dishes and body.price_min is None and body.price_max is None:
+                pr = recompute_place_prices(cur, place_id)
+                if pr.get("main_hi"):
+                    price_min, price_max = pr["main_lo"], pr["main_hi"]
             record_rate_db(cur, user["id"], ip)
             conn.commit()
             if missing_ingredient_ids:
                 background_tasks.add_task(analyze_dishes_background, missing_ingredient_ids)
+            if need_role_ai:  # món người dùng tự nhập (không qua AI đọc menu) -> AI phân loại nền
+                background_tasks.add_task(classify_place_background, place_id)
             return {
                 "ok": True,
                 "id": place_id,
@@ -2450,6 +2489,8 @@ class DishIn(BaseModel):
     name: str = Field(min_length=1, max_length=180)
     price: Optional[int] = Field(default=None, ge=0)
     category: Optional[str] = Field(default=None, max_length=120)
+    # main | side | drink | topping — None: để AI / luật tự phân loại
+    role: Optional[str] = Field(default=None, max_length=20)
     note: Optional[str] = None
     ingredients: list[str] = Field(default_factory=list)
 
@@ -2566,7 +2607,7 @@ def add_menu(
         place = cur.fetchone()
         if not place:
             raise HTTPException(404, "Không tìm thấy quán")
-        cur.execute("SELECT id, name, price, ingredients, is_available FROM dishes WHERE place_id=%s", (place_id,))
+        cur.execute("SELECT id, name, price, ingredients, is_available, dish_role FROM dishes WHERE place_id=%s", (place_id,))
         rows = cur.fetchall()
         by_id = {r["id"]: r for r in rows}
         existing: dict[str, dict] = {}
@@ -2580,6 +2621,7 @@ def add_menu(
         added_ids: list[int] = []
         updated_items: list[dict] = []  # giá trị cũ để admin hoàn tác (món bị xóa: deleted=True)
         touched: set[int] = set()
+        need_role_ai = False
 
         def apply_update(old: dict, d: DishIn, ings: list[str], rename: bool) -> None:
             nonlocal updated
@@ -2594,6 +2636,9 @@ def add_menu(
             was_hidden = not old.get("is_available", 1)
             if was_hidden:
                 sets.append("is_available=1")
+            role = normalize_role(d.role)
+            if role and role != old.get("dish_role"):
+                sets += ["dish_role=%s", "role_source='user'"]; vals.append(role)
             if not sets:
                 return
             if old["id"] not in added_ids and old["id"] not in touched:
@@ -2637,11 +2682,14 @@ def add_menu(
                 if old["id"] not in added_ids:
                     apply_update(old, d, ings, rename=False)
                 continue
+            role = normalize_role(d.role)
+            need_role_ai |= role is None
             cur.execute(
-                "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url) "
-                "VALUES (%s,%s,%s,%s,%s,%s)",
+                "INSERT INTO dishes (place_id, name, price, ingredients, description, image_url, dish_role, role_source) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                 (place_id, d.name.strip()[:180], d.price if d.price is not None else 0,
-                 json.dumps(ings, ensure_ascii=False), (d.note or d.category or "").strip()[:300] or None, None),
+                 json.dumps(ings, ensure_ascii=False), (d.note or d.category or "").strip()[:300] or None, None,
+                 role, "user" if role else None),
             )
             existing[key] = {"id": cur.lastrowid, "name": d.name, "price": d.price, "is_available": 1}
             added_ids.append(cur.lastrowid)
@@ -2664,15 +2712,11 @@ def add_menu(
             })
             deleted += 1
 
-        # khoảng giá của quán tính lại theo toàn bộ thực đơn đang bán
-        cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0 "
-                    "AND is_available = 1", (place_id,))
-        pr = cur.fetchone() or {}
+        # khoảng giá của quán tính lại theo MÓN CHÍNH đang bán (món phụ / nước / topping để riêng)
+        recompute_place_prices(cur, place_id)
         mm = body.menu_meta
         sets = ["updated_at=CURRENT_TIMESTAMP"]
         vals: list = []
-        if pr.get("lo"):
-            sets += ["price_min=%s", "price_max=%s"]; vals += [pr["lo"], pr["hi"]]
         if mm and mm.phone and not place.get("phone"):
             sets.append("phone=%s"); vals.append(mm.phone.strip()[:60])
         if mm and mm.notes and not place.get("menu_notes"):
@@ -2688,6 +2732,8 @@ def add_menu(
         conn.commit()
         if new_ids:
             background_tasks.add_task(analyze_dishes_background, new_ids)
+        if need_role_ai:
+            background_tasks.add_task(classify_place_background, place_id)
         return {"ok": True, "added": added, "updated": updated, "deleted": deleted,
                 "unchanged": len(dishes) - added - updated}
     finally:
@@ -2708,12 +2754,8 @@ def _vnd_k(v) -> str:
 
 
 def _recompute_price_range(cur, place_id: int) -> None:
-    cur.execute("SELECT MIN(price) AS lo, MAX(price) AS hi FROM dishes WHERE place_id=%s AND price > 0 "
-                "AND is_available = 1", (place_id,))
-    r = cur.fetchone() or {}
-    lo, hi = (r.get("lo"), r.get("hi")) if isinstance(r, dict) else r
-    if lo:
-        cur.execute("UPDATE places SET price_min=%s, price_max=%s WHERE id=%s", (lo, hi, place_id))
+    """Khoảng giá = món chính; món phụ / nước / topping -> extra_price_min/max."""
+    recompute_place_prices(cur, place_id)
 
 
 def _load_json(v, default):
@@ -3317,7 +3359,7 @@ def list_saved_places(user: dict = Depends(current_user)):
     try:
         cur.execute(
             "SELECT p.id, p.name, p.campus, p.lat, p.lng, p.price_min, p.price_max, "
-            "p.cuisine, p.address, p.hours_text AS hours "
+            "p.extra_price_min, p.extra_price_max, p.cuisine, p.address, p.hours_text AS hours "
             "FROM saves s JOIN places p ON p.id = s.place_id "
             "WHERE s.user_id = %s ORDER BY p.id DESC",
             (user["id"],),
@@ -3333,6 +3375,8 @@ def list_saved_places(user: dict = Depends(current_user)):
                 "lng": float(r["lng"]),
                 "price_min": int(r["price_min"]),
                 "price_max": int(r["price_max"]),
+                "extra_price_min": int(r.get("extra_price_min") or 0),
+                "extra_price_max": int(r.get("extra_price_max") or 0),
                 "cuisine": r["cuisine"],
                 "address": r["address"],
                 "hours": r["hours"],
