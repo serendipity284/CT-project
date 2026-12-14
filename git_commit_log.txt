@@ -1,0 +1,205 @@
+﻿=== 25127292 - Huỳnh Kiến Đạt (serendipity284) ===
+a8fab61 | 2026-10-12 | Initial commit
+4b6a951 | 2026-10-12 | Add files via upload
+35c46f3 | 2026-10-12 | Revise Team Contract with member specifics
+4b63474 | 2026-10-14 | Group's idea
+d431553 | 2026-10-14 | add logbook and group's idea
+691b7d8 | 2026-10-14 | th├┤ng tin repo cß╗ºa nh├│m
+6f5a5d8 | 2026-10-15 | Thay ─æß╗òi chß╗º ─æß╗ü project
+99336d1 | 2026-10-15 | Delete hcmus_companion.zip
+a8b4bb7 | 2026-10-15 | Chinh chu de va cap nhat logbook tuan 1
+a7860c4 | 2026-10-15 | Update LogBook.md
+1192a81 | 2026-10-19 | changed new topic project
+9db65e3 | 2026-10-19 | add ReportProposal
+2ac5a1b | 2026-10-20 | Revise task statuses and add week 2's task
+3e7e04e | 2026-10-20 | Chß╗ënh lß║íi link issue
+e4b3267 | 2026-10-21 | Update task distribution and report content
+14a608b | 2026-10-21 | update Report about 4 pillars in CT
+097cf45 | 2026-10-21 | Update Ranking Score formula in ReportProposal
+48505d9 | 2026-10-21 | Delete 06/ReportProposal_Updated.pdf
+0a736d4 | 2026-10-21 | update Report pdf
+e75f60b | 2026-10-25 | Change project title and add week 3 details
+7404852 | 2026-11-02 | test case
+45bfd34 | 2026-11-02 | add ranking score and allergy handle
+04c4a5d | 2026-11-02 | Update task status and add weekly goals
+622bac8 | 2026-11-03 | add 6 reasonings
+9cacad1 | 2026-11-19 | chß╗ënh UI mß╗Ñc danh s├ích qu├ín v├á th├¬m chß╗⌐c n─âng t├¼m kiß║┐m v├á sß║»p xß║┐p
+603dd07 | 2026-11-20 | fix bug
+0915814 | 2026-11-20 | Fix bug
+3907b97 | 2026-11-22 | chinh survey & danh sach hien 15 quan
+001b112 | 2026-11-26 | add authentication account feature
+bc085da | 2026-11-26 | fix bug
+ca3c6fe | 2026-11-26 | fix bug
+6717d34 | 2026-11-27 | fix email_verified at backend and database
+fffd0fa | 2026-11-29 | chinh bo loc phan di ung
+4692c42 | 2026-11-29 | chinh bo loc
+6b2a5fd | 2026-11-30 | chinh bo loc "tren 50k"
+4307e88 | 2026-12-03 | them tinh nang gan co cho feedback quan tu user
+6113847 | 2026-12-06 | them canh bao allergy
+cf0af69 | 2026-12-08 | loc che do an chay va an man
+070187c | 2026-12-10 | update LLM
+
+=== 25127490 - Mai Hoằn Sơn (jaykie-kang / JayKie) ===
+813097a | 2026-10-14 | Add files via upload
+d678845 | 2026-10-14 | Revise structure of the course project proposal
+7d22b5b | 2026-10-15 | Update TeamContract.md
+2ded4b7 | 2026-11-17 | ui
+6ce4f95 | 2026-11-17 | ui v2
+8e2042b | 2026-11-17 | chi tiet quan/ chi duong
+62952c1 | 2026-11-19 | tinh nang recommend quan
+09696bb | 2026-11-19 | chinh so luong suggest quan
+89cacde | 2026-11-20 | fix so luong quan
+d76f5d6 | 2026-11-24 | chinh logo con chat
+a1ec531 | 2026-11-26 | xoa dong chu muc dang nhap
+378689e | 2026-11-26 | cap nhat requirements.txt
+8c9e95e | 2026-11-26 | chinh thu vien
+c547634 | 2026-11-26 | fix
+4fa7c60 | 2026-11-26 | chinh bo loc trong tinh nang
+bc00c9c | 2026-11-30 | ca nhan hoa (avt, ten)
+94224f8 | 2026-11-30 | xoa avt test
+658355d | 2026-11-30 | Delete hcmus-an-gi/backend-python/uploads/avatars/daf88464-f08e-47c5-81f8-27625c1a97e3_1795986051.jpg
+9b5e77f | 2026-12-01 | rename feature
+c191028 | 2026-12-01 | chinh khao sat va ignore
+9289bc2 | 2026-12-02 | Remove .vs folder from tracking and add to gitignore
+069e6fc | 2026-12-02 | fixed InvalidIdTokenError
+45940aa | 2026-12-02 | chinh tab danh sach quan
+8e35b66 | 2026-12-02 | chinh tab danh sach quan ver2
+ded0246 | 2026-12-03 | chinh sua lai loc quan recommended lan 1
+d1e854b | 2026-12-03 | chinh bo loc lan 2
+9579449 | 2026-12-03 | fix unchange name after edit
+4a49a1e | 2026-12-03 | edit place-saved feature
+645cc00 | 2026-12-03 | edit position of saved button
+5f6b5b4 | 2026-12-03 | edit fast answer of survey
+7a054d3 | 2026-12-03 | edit saved list feature
+1a67165 | 2026-12-04 | fix bug
+e53cbf9 | 2026-12-04 | delete item
+f372d9c | 2026-12-06 | add sublist feature
+0af8a9a | 2026-12-08 | add delete sublist feature
+377a549 | 2026-12-08 | change the number of searches saved in the history 30->10
+097b5b7 | 2026-12-08 | edit the UI for the Cua toi section
+3817df3 | 2026-12-08 | edit login session duration
+6eda9d4 | 2026-12-10 | Change the comment-adding mode for admins (separate from the user comments on the website)
+
+=== 25127265 - Nguyễn Minh Anh (anhnguyen5107) ===
+ce73d97 | 2026-10-14 | Create Hau_Ex3.md
+97964f9 | 2026-11-03 | Input Understanding
+8442737 | 2026-11-05 | sß╗¡a ─æ─âng nhß║¡p
+adaefbc | 2026-11-10 | cß║¡p nhß║¡t input understanding
+600b00b | 2026-11-17 | ─æß╗ông bß╗Ö h├│a code vß╗¢i database
+ea5ec4f | 2026-11-19 | Tr├¡ch xuß║Ñt nguy├¬n liß╗çu tß╗½ t├¬n m├│n ─ân
+9aa82ed | 2026-11-19 | Minh An nhß╗¥ commit gi├╣m
+be48b4e | 2026-11-21 | cß║úi thiß╗çn nhß║¡n diß╗çn t├¬n m├│n;nhß║¡n diß╗çn t├¬n qu├ín v├á th├¬m n├║t Chat mß╗¢i
+9d51e5b | 2026-11-21 | c├óp nhß║¡t input, cho ph├⌐p ─æß║╖t gi├í v├á khoß║úng c├ích l├á ko giß╗¢i hß║ín
+d9b9145 | 2026-11-26 | extract dish ingredients from menu descriptions and include herbs and spices
+7e9279b | 2026-11-29 | Sync ingredient extraction with the new database and automatically extract missing dish ingredients
+72c3aa4 | 2026-11-30 | Add minimum, maximum, and range budgets in chat input understanding
+57a9ee2 | 2026-12-03 | Improve chat context and food suggestion base on emotion
+182bebc | 2026-12-04 | fix(chat): handle "any dish" as an unrestricted dish choice
+cf6c090 | 2026-12-08 | Fix bug: context loss
+8f456cf | 2026-12-08 | fix context loss bug
+393ca6f | 2026-12-11 | Normalize chat dish names to Vietnamese
+d673282 | 2026-12-11 | Normalize chat dish names to Vietnamese
+
+=== 25127047 - Nguyễn Phúc Hậu (nguyhau9798917) ===
+31be039 | 2026-10-31 | Add web project
+5b7991e | 2026-11-05 | new feature
+d317dff | 2026-11-05 | AI read menu
+be87adc | 2026-11-10 | DB
+00c23c5 | 2026-11-10 | Ingredients
+0d06836 | 2026-11-19 | Survey
+7902171 | 2026-11-19 | fix import
+66c2a1b | 2026-11-21 | Fix outline Contribution
+aefca45 | 2026-11-21 | Fix filter
+9d8c738 | 2026-11-26 | DB
+ca9177e | 2026-11-26 | Get user's GPS
+8a42fc8 | 2026-11-28 | Share DB_test
+d5eac1b | 2026-11-29 | Clean history chat
+83246bb | 2026-12-01 | Fix contribution
+fdffd78 | 2026-12-01 | Fix
+471d64e | 2026-12-01 | Pop-up Survey
+b686b59 | 2026-12-10 | Toi uu hoa trai nghiem nguoi dung
+55fe14b | 2026-12-10 | Add review
+be2a496 | 2026-12-10 | Duyet admin
+1861674 | 2026-12-11 | Duyet
+79c5e47 | 2026-12-11 | Xoa mon da co
+c7d336d | 2026-12-11 | Bo kinh do vi do
+0d31ee2 | 2026-12-11 | Thay doi the hien danh gia
+6d96c46 | 2026-12-11 | Change star's  color
+d900fb9 | 2026-12-11 | infinity contribuition ad min
+8fc2eec | 2026-12-11 | Thay anh quan
+beef1bd | 2026-12-11 | Admin duyet anh quan
+54ef8b5 | 2026-12-11 | Fix failed
+320e337 | 2026-12-11 | Chon co so
+355eedb | 2026-12-11 | Fix reviews
+93e0b82 | 2026-12-11 | Advanced review
+12ede73 | 2026-12-11 | AI tinh khoang gia moi
+4f9a5ea | 2026-12-11 | Clean code
+1f19539 | 2026-12-11 | Change star's  color
+bc0eb8a | 2026-12-11 | infinity contribuition ad min
+6f64119 | 2026-12-11 | Thay anh quan
+e2836d4 | 2026-12-11 | Admin duyet anh quan
+b22d458 | 2026-12-11 | Fix failed
+4fe7d05 | 2026-12-11 | Chon co so
+26a30a9 | 2026-12-11 | Fix reviews
+a9fc7ad | 2026-12-11 | Advanced review
+d1253ab | 2026-12-11 | AI tinh khoang gia moi
+
+=== 25127177 - Bùi Ngọc Minh An (doggusss) ===
+87f367a | 2026-10-14 | Add project overview for Smart AI Fishing Assistant
+14957ad | 2026-10-14 | Delete Ex3/An_ex3
+d00eb95 | 2026-10-14 | Add project overview for Smart AI Fishing Assistant
+0bfb9bf | 2026-11-19 | Relax restaurant search radius when no results
+365bf2f | 2026-12-10 | Use backend ranking for best sort
+=== 25127490 - Mai Hoằn Sơn (jaykie-kang / JayKie) ===
+f7e8aed | 2026-10-13 | Update Son's info
+6e59b0e | 2026-10-13 | Revise TeamContract.md with member information
+5e74384 | 2026-10-13 | Update Hau/Anh's info
+5446dda | 2026-10-13 | Update An's info
+673b178 | 2026-10-13 | Add files via upload
+1e149a3 | 2026-10-14 | Create Son_Ex3.md
+b9e91aa | 2026-10-15 | Update TeamContract.md
+b43b785 | 2026-10-21 | Presentation
+31be039 | 2026-10-31 | Add web project
+5b7991e | 2026-11-05 | new feature
+d317dff | 2026-11-05 | AI read menu
+be87adc | 2026-11-10 | DB
+00c23c5 | 2026-11-10 | Ingredients
+0d06836 | 2026-11-19 | Survey
+7902171 | 2026-11-19 | fix import
+66c2a1b | 2026-11-21 | Fix outline Contribution
+aefca45 | 2026-11-21 | Fix filter
+9d8c738 | 2026-11-26 | DB
+ca9177e | 2026-11-26 | Get user's GPS
+8a42fc8 | 2026-11-28 | Share DB_test
+d5eac1b | 2026-11-29 | Clean history chat
+83246bb | 2026-12-01 | Fix contribution
+fdffd78 | 2026-12-01 | Fix
+471d64e | 2026-12-01 | Pop-up Survey
+b686b59 | 2026-12-10 | Toi uu hoa trai nghiem nguoi dung
+55fe14b | 2026-12-10 | Add review
+be2a496 | 2026-12-10 | Duyet admin
+1861674 | 2026-12-11 | Duyet
+79c5e47 | 2026-12-11 | Xoa mon da co
+c7d336d | 2026-12-11 | Bo kinh do vi do
+0d31ee2 | 2026-12-11 | Thay doi the hien danh gia
+6d96c46 | 2026-12-11 | Change star's  color
+d900fb9 | 2026-12-11 | infinity contribuition ad min
+8fc2eec | 2026-12-11 | Thay anh quan
+beef1bd | 2026-12-11 | Admin duyet anh quan
+54ef8b5 | 2026-12-11 | Fix failed
+320e337 | 2026-12-11 | Chon co so
+355eedb | 2026-12-11 | Fix reviews
+93e0b82 | 2026-12-11 | Advanced review
+12ede73 | 2026-12-11 | AI tinh khoang gia moi
+4f9a5ea | 2026-12-11 | Clean code
+1f19539 | 2026-12-11 | Change star's  color
+bc0eb8a | 2026-12-11 | infinity contribuition ad min
+6f64119 | 2026-12-11 | Thay anh quan
+e2836d4 | 2026-12-11 | Admin duyet anh quan
+b22d458 | 2026-12-11 | Fix failed
+4fe7d05 | 2026-12-11 | Chon co so
+26a30a9 | 2026-12-11 | Fix reviews
+a9fc7ad | 2026-12-11 | Advanced review
+d1253ab | 2026-12-11 | AI tinh khoang gia moi
+1b39258 | 2026-12-11 | Loi dang nhap
+
